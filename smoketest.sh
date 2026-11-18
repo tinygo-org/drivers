@@ -4,7 +4,6 @@
 # avoid a race condition between writing the output and reading the result to
 # get an md5sum).
 
-
 tinygo build -size short -o ./build/test.hex -target=feather-rp2040 ./examples/adafruit4650
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/adt7410/main.go
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/adxl345/main.go
@@ -15,7 +14,7 @@ tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/apa
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/at24cx/main.go
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/bh1750/main.go
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/blinkm/main.go
-tinygo build -size short -o ./build/test.hex -target=pinetime     ./examples/bma42x/main.go
+tinygo build -size short -o ./build/test.hex -target=pinetime ./examples/bma42x/main.go
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/bmi160/main.go
 tinygo build -size short -o ./build/test.hex -target=feather-m0 ./examples/bmi270/i2c/main.go
 tinygo build -size short -o ./build/test.bin -target=m5stamp-s3a ./examples/bmi270/spi/main.go
@@ -78,7 +77,7 @@ tinygo build -size short -o ./build/test.bin -target=m5stamp-s3a ./examples/pmw3
 tinygo build -size short -o ./build/test.hex -target=feather-rp2040 ./examples/seesaw/soil-sensor
 tinygo build -size short -o ./build/test.hex -target=qtpy-rp2040 ./examples/seesaw/rotary-encoder
 tinygo build -size short -o ./build/test.hex -target=arduino ./examples/servo
-tinygo build -size short -o ./build/test.hex -target=pico     ./examples/sgp30
+tinygo build -size short -o ./build/test.hex -target=pico ./examples/sgp30
 tinygo build -size short -o ./build/test.hex -target=pybadge ./examples/shifter/main.go
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/sht3x/main.go
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/sht4x/main.go
@@ -107,13 +106,13 @@ tinygo build -size short -o ./build/test.hex -target=waveshare-rp2040-pizero ./e
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/waveshare-epd/epd4in2/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/waveshare-epd/epd2in66b/main.go
 tinygo build -size short -o ./build/test.hex -target=circuitplay-express ./examples/ws2812
-tinygo build -size short -o ./build/test.bin -target=m5stamp-c3          ./examples/ws2812
+tinygo build -size short -o ./build/test.bin -target=m5stamp-c3 ./examples/ws2812
 tinygo build -size short -o ./build/test.hex -target=feather-nrf52840 ./examples/is31fl3731/main.go
-tinygo build -size short -o ./build/test.hex -target=arduino   ./examples/ws2812
+tinygo build -size short -o ./build/test.hex -target=arduino ./examples/ws2812
 tinygo build -size short -o ./build/test.hex -target=digispark ./examples/ws2812
 tinygo build -size short -o ./build/test.bin -target=xiao-esp32c3 ./examples/ws2812
 tinygo build -size short -o ./build/test.hex -target=teensy36 ./examples/ws2812
-tinygo build -size short -o ./build/test.hex -target=arduino      ./examples/ws2812/neopixel-shield
+tinygo build -size short -o ./build/test.hex -target=arduino ./examples/ws2812/neopixel-shield
 tinygo build -size short -o ./build/test.hex -target=arduino-zero ./examples/ws2812/neopixel-shield
 tinygo build -size short -o ./build/test.hex -target=trinket-m0 ./examples/bme280/main.go
 tinygo build -size short -o ./build/test.hex -target=circuitplay-express ./examples/microphone/main.go
@@ -151,6 +150,7 @@ tinygo build -size short -o ./build/test.hex -target=pybadge ./examples/sx127x/l
 tinygo build -size short -o ./build/test.uf2 -target=pico ./examples/ssd1289/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/irremote/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/manchester
+tinygo build -size short -o ./build/test.hex -target=pico ./examples/irremote/sender/main.go
 tinygo build -size short -o ./build/test.hex -target=badger2040 ./examples/uc8151/main.go
 tinygo build -size short -o ./build/test.hex -target=badger2040 ./examples/waveshare-epd/epd2in9v2/main.go
 tinygo build -size short -o ./build/test.uf2 -target=pico ./examples/scd30/main.go
