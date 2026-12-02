@@ -1,4 +1,4 @@
-//go:build stm32wlx
+//go:build stm32wlx && !gnse && !lorae5
 
 package main
 
@@ -11,5 +11,5 @@ import (
 var spi = machine.SPI3
 
 func newRadioControl() sx126x.RadioController {
-	return sx126x.NewRadioControl()
+	return sx126x.NewRadioControl(sx126x.NewRFSwitchNucleoWL55JC(machine.PC4, machine.PC5, machine.PC3))
 }

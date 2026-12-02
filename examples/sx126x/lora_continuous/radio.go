@@ -15,5 +15,12 @@ var (
 )
 
 func newRadioControl() sx126x.RadioController {
-	return sx126x.NewRadioControl(nssPin, busyPin, dio1Pin, rxPin, txLowPin, txHighPin)
+	for _, p := range []machine.Pin{rxPin, txLowPin, txHighPin} {
+		p.Configure(machine.PinConfig{Mode: machine.PinOutput})
+	}
+	dio1 := func(callback func()) error {
+		dio1Pin.Configure(machine.PinConfig{Mode: machine.PinInputPulldown})
+		return dio1Pin.SetInterrupt(machine.PinRising, func(machine.Pin) { callback() })
+	}
+	return sx126x.NewRadioControl(nssPin, busyPin, dio1, rxPin, txLowPin, txHighPin)
 }
