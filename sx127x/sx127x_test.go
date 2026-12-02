@@ -14,6 +14,7 @@ type fakeRadio struct {
 	write   bool
 	handler func()
 	fire    bool
+	dio0Map uint8
 
 	regs        [128]byte
 	fifo        [256]byte
@@ -46,7 +47,9 @@ func (f *fakeRadio) SetNss(state bool) error {
 	}
 	if f.fire {
 		f.fire = false
-		if f.regs[SX127X_REG_IRQ_FLAGS]&^f.regs[SX127X_REG_IRQ_FLAGS_MASK] != 0 && f.handler != nil {
+		irq := f.regs[SX127X_REG_IRQ_FLAGS]&^f.regs[SX127X_REG_IRQ_FLAGS_MASK] != 0
+		mapped := f.regs[SX127X_REG_DIO_MAPPING_1]&0xC0 == f.dio0Map
+		if irq && mapped && f.handler != nil {
 			f.handler()
 		}
 	}
@@ -117,6 +120,7 @@ func (f *fakeRadio) setMode(mode uint8) {
 		if !f.noTxDone {
 			f.regs[SX127X_REG_IRQ_FLAGS] |= SX127X_IRQ_LORA_TXDONE_MASK
 			f.regs[SX127X_REG_OP_MODE] = f.regs[SX127X_REG_OP_MODE]&^SX127X_OPMODE_MASK | SX127X_OPMODE_STANDBY
+			f.dio0Map = SX127X_MAP_DIO0_LORA_TXDONE
 			f.fire = true
 		}
 	case SX127X_OPMODE_RX:
@@ -125,6 +129,7 @@ func (f *fakeRadio) setMode(mode uint8) {
 			f.regs[SX127X_REG_RX_NB_BYTES] = byte(len(f.rxPacket))
 			f.regs[SX127X_REG_FIFO_RX_CURRENT_ADDR] = f.rxStart
 			f.regs[SX127X_REG_IRQ_FLAGS] |= SX127X_IRQ_LORA_RXDONE_MASK
+			f.dio0Map = SX127X_MAP_DIO0_LORA_RXDONE
 			f.fire = true
 		}
 	case SX127X_OPMODE_CAD:
@@ -133,6 +138,7 @@ func (f *fakeRadio) setMode(mode uint8) {
 			f.regs[SX127X_REG_IRQ_FLAGS] |= SX127X_IRQ_LORA_CDDETD_MASK
 		}
 		f.regs[SX127X_REG_OP_MODE] = f.regs[SX127X_REG_OP_MODE]&^SX127X_OPMODE_MASK | SX127X_OPMODE_STANDBY
+		f.dio0Map = SX127X_MAP_DIO0_LORA_CADDONE
 		f.fire = true
 	}
 }
