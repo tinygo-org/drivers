@@ -620,7 +620,7 @@ func (d *Device) GetPacketStatusGFSK() (float32, GFSKPacketInfo, bool, uint8, er
 	if err != nil {
 		return 0, 0, false, 0, err
 	}
-	return float32(int8(rssiSync)) / 2 * -1, GFSKPacketInfo(packetInfo), status != 0, sync, nil
+	return -float32(rssiSync) / 2, GFSKPacketInfo(packetInfo), status != 0, sync, nil
 }
 
 // Get information about the most recent BLE packet received or transmitted:
@@ -633,7 +633,7 @@ func (d *Device) GetPacketStatusBLE() (float32, BLEPacketInfo, bool, uint8, erro
 	if err != nil {
 		return 0, 0, false, 0, err
 	}
-	return float32(int8(rssiSync)) / 2 * -1, BLEPacketInfo(packetInfo), status != 0, sync, nil
+	return -float32(rssiSync) / 2, BLEPacketInfo(packetInfo), status != 0, sync, nil
 }
 
 // Get information about the most recent BLE packet received or transmitted:
@@ -655,7 +655,7 @@ func (d *Device) GetPacketStatusFLRC() (float32, FLRCPacketInfo, uint8, bool, bo
 	if err != nil {
 		return 0, 0, 0, false, false, false, 0, err
 	}
-	return float32(int8(rawRSSI)) / 2 * -1, FLRCPacketInfo(packetInfo), rxPid, noAck, pidCheck, txDone, sync, nil
+	return -float32(rawRSSI) / 2, FLRCPacketInfo(packetInfo), rxPid, noAck, pidCheck, txDone, sync, nil
 }
 
 // Get information about the most recent LoRa packet received:
@@ -666,7 +666,7 @@ func (d *Device) GetPacketStatusLoRa() (float32, float32, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	return float32(int8(rawRSSI)) / 2 * -1, float32(int8(rawSnr)) / 4, nil
+	return -float32(rawRSSI) / 2, float32(int8(rawSnr)) / 4, nil
 }
 
 // Get the instantaneous RSSI value during reception of the packet
@@ -684,7 +684,7 @@ func (d *Device) GetRssiInst() (float32, error) {
 	if err != nil {
 		return 0, err
 	}
-	return float32(int8(d.spiRxBuf[2])) / 2 * -1, nil
+	return -float32(d.spiRxBuf[2]) / 2, nil
 }
 
 // Configure the overall IRQ mask and the mapping of individual IRQs to the DIO1, DIO2 and DIO3 pins
