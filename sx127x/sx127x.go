@@ -70,9 +70,7 @@ func (d *Device) SetRadioController(rc RadioController) error {
 	if err := d.controller.Init(); err != nil {
 		return err
 	}
-	d.controller.SetupInterrupts(d.HandleInterrupt)
-
-	return nil
+	return d.controller.SetupInterrupts(d.HandleInterrupt)
 }
 
 // Specify device type (sx1272, sx1273, sx1276, sx1279)
