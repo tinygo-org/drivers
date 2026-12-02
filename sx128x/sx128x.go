@@ -6,6 +6,7 @@ import (
 
 	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/internal/pin"
+	"tinygo.org/x/drivers/lora"
 )
 
 type Device struct {
@@ -17,6 +18,13 @@ type Device struct {
 	spiRxBuf []byte
 	txBuf    [bufferSize]byte
 	rxBuf    [bufferSize]byte
+
+	radioEventChan chan lora.RadioEvent
+	irqPending     chan struct{}
+	irqEnabled     bool
+	pktBuf         [256]byte
+	loraConf       lora.Config
+	bandwidthKHz   float32
 }
 
 // bufferSize fits a ReadBuffer command with 3 header bytes and 256 data bytes.
@@ -28,6 +36,9 @@ func New(spi drivers.SPI, nssPin pin.Output, resetPin pin.Output, busyPin pin.In
 		nssPin:   nssPin,
 		resetPin: resetPin,
 		busyPin:  busyPin,
+
+		radioEventChan: make(chan lora.RadioEvent, 1),
+		irqPending:     make(chan struct{}, 1),
 	}
 	d.spiTxBuf = d.txBuf[:0]
 	d.spiRxBuf = d.rxBuf[:0]
@@ -101,6 +112,71 @@ func (d *Device) ReadRegister(addr uint16) (uint8, error) {
 		return 0, err
 	}
 	return d.spiRxBuf[4], nil
+}
+
+// ReadRegisters reads len(data) consecutive registers starting at addr.
+func (d *Device) ReadRegisters(addr uint16, data []byte) error {
+	if len(data) > 256 {
+		return errDataTooLong
+	}
+	err := d.WaitWhileBusy(time.Second)
+	if err != nil {
+		return err
+	}
+	d.nssPin.Set(false)
+	d.spiTxBuf = d.spiTxBuf[:0]
+	d.spiTxBuf = append(d.spiTxBuf, cmdReadRegister, uint8(addr>>8), uint8(addr), 0x00)
+	for range data {
+		d.spiTxBuf = append(d.spiTxBuf, 0x00)
+	}
+	d.spiRxBuf = d.spiRxBuf[:len(d.spiTxBuf)]
+	err = d.spi.Tx(d.spiTxBuf, d.spiRxBuf)
+	d.nssPin.Set(true)
+	if err != nil {
+		return err
+	}
+	copy(data, d.spiRxBuf[4:])
+	return nil
+}
+
+// GetFirmwareVersion returns the firmware version of the chip.
+func (d *Device) GetFirmwareVersion() (uint16, error) {
+	var b [2]byte
+	if err := d.ReadRegisters(REG_FIRMWARE_VERSIONS, b[:]); err != nil {
+		return 0, err
+	}
+	return uint16(b[0])<<8 | uint16(b[1]), nil
+}
+
+// SetLoRaSyncWord sets the 8 bit LoRa sync word, 0x12 for private and 0x34 for public networks.
+// Each nibble goes in the upper nibble of a sync word register, as done by
+// https://github.com/jgromes/RadioLib/blob/master/src/modules/SX128x/SX128x.cpp
+func (d *Device) SetLoRaSyncWord(syncWord uint8) error {
+	var b [2]byte
+	if err := d.ReadRegisters(REG_LORA_SYNC_WORD_MSB, b[:]); err != nil {
+		return err
+	}
+	b[0] = b[0]&0x0F | syncWord&0xF0
+	b[1] = b[1]&0x0F | syncWord<<4
+	return d.WriteRegister(REG_LORA_SYNC_WORD_MSB, b[:])
+}
+
+// GetFrequencyError returns the frequency error in Hz of the last LoRa packet received.
+// The conversion is the same as in
+// https://github.com/jgromes/RadioLib/blob/master/src/modules/SX128x/SX128x.cpp
+func (d *Device) GetFrequencyError() (float32, error) {
+	var b [3]byte
+	if err := d.ReadRegisters(REG_FEI_BYTE_2, b[:]); err != nil {
+		return 0, err
+	}
+	raw := int32(b[0]&0x0F)<<16 | int32(b[1])<<8 | int32(b[2])
+	if raw&0x80000 != 0 {
+		raw -= 0x100000
+	}
+	if d.bandwidthKHz == 0 {
+		return 0, nil
+	}
+	return 1.55 * float32(raw) / (1600 / d.bandwidthKHz), nil
 }
 
 func (d *Device) WriteBuffer(offset uint8, data []byte) error {
@@ -491,8 +567,41 @@ func (d *Device) SetModulationParamsFLRC(bitrateBandwidth FLRCBitrateBandwidth, 
 	return d.SetModulationParams(uint8(bitrateBandwidth), uint8(codingRate), uint8(modulationShaping))
 }
 
+// SetModulationParamsLoRa sets the LoRa modulation and the spreading factor dependent registers.
 func (d *Device) SetModulationParamsLoRa(spreadingFactor LoRaSpreadingFactor, bandwidth LoRaBandwidth, codingRate LoRaCodingRate) error {
-	return d.SetModulationParams(uint8(spreadingFactor), uint8(bandwidth), uint8(codingRate))
+	err := d.SetModulationParams(uint8(spreadingFactor), uint8(bandwidth), uint8(codingRate))
+	if err != nil {
+		return err
+	}
+	d.bandwidthKHz = bandwidthKHz(bandwidth)
+
+	// SX1280 datasheet section 14.4.1, register 0x925 depends on the spreading factor.
+	sfConfig := uint8(0x32)
+	switch spreadingFactor {
+	case LORA_SF_5, LORA_SF_6:
+		sfConfig = 0x1E
+	case LORA_SF_7, LORA_SF_8:
+		sfConfig = 0x37
+	}
+	cfg := [1]byte{sfConfig}
+	if err := d.WriteRegister(REG_SF_ADDITIONAL_CONFIGURATION, cfg[:]); err != nil {
+		return err
+	}
+	cfg[0] = 0x01
+	return d.WriteRegister(REG_FREQUENCY_ERROR_CORRECTION, cfg[:])
+}
+
+func bandwidthKHz(bw LoRaBandwidth) float32 {
+	switch bw {
+	case LORA_BW_200:
+		return 203.125
+	case LORA_BW_400:
+		return 406.25
+	case LORA_BW_800:
+		return 812.5
+	default:
+		return 1625
+	}
 }
 
 // The arguments to this function depend on the packet type. It is recommended to use the mode specific functions for a better experience.
