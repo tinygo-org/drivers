@@ -15,17 +15,23 @@ type Device struct {
 	busyPin  pin.Input
 	spiTxBuf []byte
 	spiRxBuf []byte
+	txBuf    [bufferSize]byte
+	rxBuf    [bufferSize]byte
 }
 
+// bufferSize fits a ReadBuffer command with 3 header bytes and 256 data bytes.
+const bufferSize = 3 + 256
+
 func New(spi drivers.SPI, nssPin pin.Output, resetPin pin.Output, busyPin pin.Input) *Device {
-	return &Device{
+	d := &Device{
 		spi:      spi,
 		nssPin:   nssPin,
 		resetPin: resetPin,
 		busyPin:  busyPin,
-		spiTxBuf: make([]byte, 256), // TODO: optimize buffer size
-		spiRxBuf: make([]byte, 256),
 	}
+	d.spiTxBuf = d.txBuf[:0]
+	d.spiRxBuf = d.rxBuf[:0]
+	return d
 }
 
 func (d *Device) Reset() {
