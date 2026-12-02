@@ -1,15 +1,19 @@
 package sx127x
 
 import (
-	"machine"
+	"tinygo.org/x/drivers/internal/legacy"
+	"tinygo.org/x/drivers/internal/pin"
 )
 
 // RadioControl for boards that are connected using normal pins.
 type RadioControl struct {
-	nssPin, dio0Pin, dio1Pin machine.Pin
+	nssPin           pin.Output
+	dio0Pin, dio1Pin pin.InterruptFunc
 }
 
-func NewRadioControl(nssPin, dio0Pin, dio1Pin machine.Pin) *RadioControl {
+// NewRadioControl returns a RadioControl using the given pins.
+// dio0Pin and dio1Pin must call their callback on the rising edge of DIO0 and DIO1.
+func NewRadioControl(nssPin pin.Output, dio0Pin, dio1Pin pin.InterruptFunc) *RadioControl {
 	return &RadioControl{
 		nssPin:  nssPin,
 		dio0Pin: dio0Pin,
@@ -25,31 +29,19 @@ func (rc *RadioControl) SetNss(state bool) error {
 
 // Init() configures whatever needed for sx127x radio control
 func (rc *RadioControl) Init() error {
-	rc.nssPin.Configure(machine.PinConfig{Mode: machine.PinOutput})
-	rc.dio0Pin.Configure(machine.PinConfig{Mode: machine.PinInputPulldown})
-	rc.dio1Pin.Configure(machine.PinConfig{Mode: machine.PinInputPulldown})
+	legacy.ConfigurePinOut(rc.nssPin)
 	return nil
 }
 
-// add interrupt handlers for Radio IRQs for pins
+// SetupInterrupts calls handler on DIO0 and DIO1 interrupts.
 func (rc *RadioControl) SetupInterrupts(handler func()) error {
-	irqHandler = handler
-
-	// Setup DIO0 interrupt Handling
-	if err := rc.dio0Pin.SetInterrupt(machine.PinRising, handleInterrupt); err != nil {
-		return err
+	for _, dio := range [2]pin.InterruptFunc{rc.dio0Pin, rc.dio1Pin} {
+		if dio == nil {
+			continue
+		}
+		if err := dio(handler); err != nil {
+			return err
+		}
 	}
-
-	// Setup DIO1 interrupt Handling
-	if err := rc.dio1Pin.SetInterrupt(machine.PinRising, handleInterrupt); err != nil {
-		return err
-	}
-
 	return nil
-}
-
-var irqHandler func()
-
-func handleInterrupt(machine.Pin) {
-	irqHandler()
 }
