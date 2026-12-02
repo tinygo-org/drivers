@@ -143,14 +143,22 @@ func (d *Device) SetOpMode(mode uint8) {
 	d.WriteRegister(SX127X_REG_OP_MODE, new)
 }
 
-// SetOpModeLora changes the sx1276 mode to lora.
+// SetOpModeLora changes the sx1276 mode to lora and leaves it in sleep mode.
 func (d *Device) SetOpModeLora() {
-	d.WriteRegister(SX127X_REG_OP_MODE, d.ReadRegister(SX127X_REG_OP_MODE)|SX127X_OPMODE_LORA)
+	d.setLongRangeMode(SX127X_OPMODE_LORA)
 }
 
-// SetOpModeFsk changes the sx1276 mode to fsk/ook.
+// SetOpModeFsk changes the sx1276 mode to fsk/ook and leaves it in sleep mode.
 func (d *Device) SetOpModeFsk() {
-	d.WriteRegister(SX127X_REG_OP_MODE, d.ReadRegister(SX127X_REG_OP_MODE)&^SX127X_OPMODE_LORA)
+	d.setLongRangeMode(0)
+}
+
+// setLongRangeMode enters sleep mode before changing the LongRangeMode bit,
+// since it can only be modified in sleep mode (SX1276/77/78/79 DS section 6.4, RegOpMode).
+func (d *Device) setLongRangeMode(lora uint8) {
+	sleep := d.ReadRegister(SX127X_REG_OP_MODE)&^SX127X_OPMODE_MASK | SX127X_OPMODE_SLEEP
+	d.WriteRegister(SX127X_REG_OP_MODE, sleep)
+	d.WriteRegister(SX127X_REG_OP_MODE, sleep&^SX127X_OPMODE_LORA|lora)
 }
 
 // SetModulationType changes the modulation type (SX127X_OPMODE_MODULATION_FSK, SX127X_OPMODE_MODULATION_OOK)
