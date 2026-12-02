@@ -35,6 +35,7 @@ const (
 	cmdSetBufferBaseAddress = uint8(0x8F)
 	cmdSetModulationParams  = uint8(0x8B)
 	cmdSetPacketParams      = uint8(0x8C)
+	cmdSetRangingRole       = uint8(0xA3)
 
 	// Communication Status Information
 	cmdGetRxBufferStatus = uint8(0x17)
