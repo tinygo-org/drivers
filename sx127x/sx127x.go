@@ -14,9 +14,11 @@ import (
 )
 
 var (
-	errUnexpectedTxRadioEvent = errors.New("Unexpected Radio Event during TX")
-	errUnexpectedRxRadioEvent = errors.New("Unexpected Radio Event during RX")
-	errTxTimeout              = errors.New("TX timeout")
+	errUnexpectedTxRadioEvent  = errors.New("Unexpected Radio Event during TX")
+	errUnexpectedRxRadioEvent  = errors.New("Unexpected Radio Event during RX")
+	errTxTimeout               = errors.New("TX timeout")
+	errCadTimeout              = errors.New("CAD timeout")
+	errUnexpectedCadRadioEvent = errors.New("Unexpected Radio Event during CAD")
 )
 
 // So we can keep track of the origin of interruption
@@ -409,26 +411,7 @@ func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 		return lora.ErrUndefinedLoraConf
 	}
 
-	d.SetOpModeLora()
-	d.SetOpMode(SX127X_OPMODE_SLEEP)
-
-	d.SetHopPeriod(0x00)
-	d.SetLowFrequencyModeOn(false)                                                      // High freq mode
-	d.WriteRegister(SX127X_REG_PA_RAMP, (d.ReadRegister(SX127X_REG_PA_RAMP)&0xF0)|0x08) // set PA ramp-up time 50 uSec
-	d.WriteRegister(SX127X_REG_LNA, SX127X_LNA_MAX_GAIN)                                // Set Low Noise Amplifier to MAX
-
-	d.SetFrequency(d.loraConf.Freq)
-	d.SetPreambleLength(d.loraConf.Preamble)
-	d.SetSyncWord(d.loraConf.SyncWord)
-	d.SetBandwidth(d.loraConf.Bw)
-	d.SetSpreadingFactor(d.loraConf.Sf)
-	d.SetIqMode(d.loraConf.Iq)
-	d.SetCodingRate(d.loraConf.Cr)
-	d.SetCrc(d.loraConf.Crc == lora.CRCOn)
-	d.SetTxPower(d.loraConf.LoraTxPowerDBm)
-	d.SetHeaderType(d.loraConf.HeaderType)
-	d.SetLowDataRateOptim(d.loraConf.Ldr)
-	d.SetAgcAuto(SX127X_AGC_AUTO_ON)
+	d.setupLora()
 
 	// set the IRQ mapping DIO0=TxDone DIO1=NOP DIO2=NOP
 	d.WriteRegister(SX127X_REG_DIO_MAPPING_1, SX127X_MAP_DIO0_LORA_TXDONE|SX127X_MAP_DIO1_LORA_NOP|SX127X_MAP_DIO2_LORA_NOP)
@@ -445,10 +428,7 @@ func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 	// FIFO OPs cannot take place in Sleep mode !!!
 	d.SetOpMode(SX127X_OPMODE_STANDBY)
 	time.Sleep(time.Millisecond)
-	// Copy payload to FIFO // TODO: Bulk
-	for i := 0; i < len(pkt); i++ {
-		d.WriteRegister(SX127X_REG_FIFO, pkt[i])
-	}
+	d.WriteFifo(pkt)
 
 	// Enable TX
 	d.SetOpMode(SX127X_OPMODE_TX)
@@ -488,6 +468,68 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 		return nil, lora.ErrUndefinedLoraConf
 	}
 
+	d.setupLora()
+
+	// set the IRQ mapping DIO0=RxDone DIO1=RxTimeout DIO2=NOP
+	d.WriteRegister(SX127X_REG_DIO_MAPPING_1, SX127X_MAP_DIO0_LORA_RXDONE|SX127X_MAP_DIO1_LORA_RXTOUT|SX127X_MAP_DIO2_LORA_NOP)
+	// Clear all radio IRQ Flags
+	d.WriteRegister(SX127X_REG_IRQ_FLAGS, 0xFF)
+	// Mask all but RxDone
+	d.WriteRegister(SX127X_REG_IRQ_FLAGS_MASK, ^(SX127X_IRQ_LORA_RXDONE_MASK | SX127X_IRQ_LORA_RXTOUT_MASK))
+	d.WriteRegister(SX127X_REG_FIFO_RX_BASE_ADDR, 0)
+
+	// Single RX mode don't properly handle Timeouts on sx127x, so we use Continuous RX
+	// and go back to standby when waitEvent times out.
+	d.SetOpMode(SX127X_OPMODE_RX)
+
+	msg, ok := d.waitEvent(timeoutMs)
+	if !ok {
+		d.SetOpMode(SX127X_OPMODE_STANDBY)
+		return nil, nil
+	}
+	if msg.EventType != lora.RadioEventRxDone {
+		return nil, errUnexpectedRxRadioEvent
+	}
+
+	// Get the received payload
+	pLen := d.ReadRegister(SX127X_REG_RX_NB_BYTES)
+	d.WriteRegister(SX127X_REG_FIFO_ADDR_PTR, d.ReadRegister(SX127X_REG_FIFO_RX_CURRENT_ADDR))
+
+	rxData := d.rxData[:pLen]
+	d.ReadFifo(rxData)
+	return rxData, nil
+}
+
+// Cad runs channel activity detection with the current Lora configuration.
+// It returns true if LoRa activity was detected.
+func (d *Device) Cad(timeoutMs uint32) (bool, error) {
+	if d.loraConf.Freq == 0 {
+		return false, lora.ErrUndefinedLoraConf
+	}
+
+	d.setupLora()
+
+	// set the IRQ mapping DIO0=CadDone DIO1=NOP DIO2=NOP
+	d.WriteRegister(SX127X_REG_DIO_MAPPING_1, SX127X_MAP_DIO0_LORA_CADDONE|SX127X_MAP_DIO1_LORA_NOP|SX127X_MAP_DIO2_LORA_NOP)
+	d.WriteRegister(SX127X_REG_IRQ_FLAGS, 0xFF)
+	d.WriteRegister(SX127X_REG_IRQ_FLAGS_MASK, ^(SX127X_IRQ_LORA_CDDONE_MASK | SX127X_IRQ_LORA_CDDETD_MASK))
+
+	d.SetOpMode(SX127X_OPMODE_STANDBY)
+	d.SetOpMode(SX127X_OPMODE_CAD)
+
+	msg, ok := d.waitEvent(timeoutMs)
+	if !ok {
+		d.SetOpMode(SX127X_OPMODE_STANDBY)
+		return false, errCadTimeout
+	}
+	if msg.EventType != lora.RadioEventCadDone {
+		return false, errUnexpectedCadRadioEvent
+	}
+	return uint8(msg.IRQStatus)&SX127X_IRQ_LORA_CDDETD_MASK != 0, nil
+}
+
+// setupLora applies the current Lora configuration to the radio.
+func (d *Device) setupLora() {
 	d.SetOpModeLora()
 	d.SetOpMode(SX127X_OPMODE_SLEEP)
 
@@ -508,39 +550,54 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	d.SetHeaderType(d.loraConf.HeaderType)
 	d.SetLowDataRateOptim(d.loraConf.Ldr)
 	d.SetAgcAuto(SX127X_AGC_AUTO_ON)
+}
 
-	// set the IRQ mapping DIO0=RxDone DIO1=RxTimeout DIO2=NOP
-	d.WriteRegister(SX127X_REG_DIO_MAPPING_1, SX127X_MAP_DIO0_LORA_RXDONE|SX127X_MAP_DIO1_LORA_RXTOUT|SX127X_MAP_DIO2_LORA_NOP)
-	// Clear all radio IRQ Flags
-	d.WriteRegister(SX127X_REG_IRQ_FLAGS, 0xFF)
-	// Mask all but RxDone
-	d.WriteRegister(SX127X_REG_IRQ_FLAGS_MASK, ^(SX127X_IRQ_LORA_RXDONE_MASK | SX127X_IRQ_LORA_RXTOUT_MASK))
-
-	// Single RX mode don't properly handle Timeouts on sx127x, so we use Continuous RX
-	// Go routine is a workaround to stop the Continuous RX and fire a timeout Event
-	d.SetOpMode(SX127X_OPMODE_RX)
-
-	msg, ok := d.waitEvent(timeoutMs)
-	if !ok {
-		d.SetOpMode(SX127X_OPMODE_STANDBY)
-		return nil, nil
+// WriteFifo writes data to the FIFO in a single SPI burst.
+func (d *Device) WriteFifo(data []uint8) {
+	if d.controller != nil {
+		d.controller.SetNss(false)
 	}
-	if msg.EventType != lora.RadioEventRxDone {
-		return nil, errUnexpectedRxRadioEvent
+	d.spiTxBuf[0] = SX127X_REG_FIFO | 0x80
+	d.spi.Tx(d.spiTxBuf[:], nil)
+	d.spi.Tx(data, nil)
+	if d.controller != nil {
+		d.controller.SetNss(true)
 	}
+}
 
-	// Get the received payload
-	d.WriteRegister(SX127X_REG_FIFO_RX_BASE_ADDR, 0)
-	d.WriteRegister(SX127X_REG_FIFO_ADDR_PTR, 0)
-
-	pLen := d.ReadRegister(SX127X_REG_RX_NB_BYTES)
-	d.WriteRegister(SX127X_REG_FIFO_ADDR_PTR, d.ReadRegister(SX127X_REG_FIFO_RX_CURRENT_ADDR))
-
-	rxData := d.rxData[:pLen]
-	for i := range rxData {
-		rxData[i] = d.ReadRegister(SX127X_REG_FIFO)
+// ReadFifo fills data from the FIFO in a single SPI burst.
+func (d *Device) ReadFifo(data []uint8) {
+	if d.controller != nil {
+		d.controller.SetNss(false)
 	}
-	return rxData, nil
+	d.spiTxBuf[0] = SX127X_REG_FIFO
+	d.spi.Tx(d.spiTxBuf[:], nil)
+	d.spi.Tx(nil, data)
+	if d.controller != nil {
+		d.controller.SetNss(true)
+	}
+}
+
+// Sleep puts the radio in sleep mode.
+func (d *Device) Sleep() {
+	d.SetOpMode(SX127X_OPMODE_SLEEP)
+}
+
+// Standby puts the radio in standby mode.
+func (d *Device) Standby() {
+	d.SetOpMode(SX127X_OPMODE_STANDBY)
+}
+
+// FrequencyError returns the frequency error in Hz of the last packet received.
+func (d *Device) FrequencyError() int32 {
+	raw := int32(d.ReadRegister(SX127X_REG_FREQ_ERROR_MSB)&0x0F)<<16 |
+		int32(d.ReadRegister(SX127X_REG_FREQ_ERROR_MID))<<8 |
+		int32(d.ReadRegister(SX127X_REG_FREQ_ERROR_LSB))
+	if raw&0x80000 != 0 {
+		raw -= 0x100000
+	}
+	// SX1276/77/78/79 DS section 4.1.5, FXOSC is 32 MHz.
+	return int32(int64(raw) * (1 << 24) * int64(bandwidthHz(d.loraConf.Bw)) / (32000000 * 500000))
 }
 
 // SetTxContinuousMode enable Continuous Tx mode
@@ -610,6 +667,13 @@ func (d *Device) HandleInterrupt() {
 		}
 	}
 
+	if (st & SX127X_IRQ_LORA_CDDONE_MASK) > 0 {
+		select {
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventCadDone, IRQStatus: uint16(st)}:
+		default:
+		}
+	}
+
 	if (st & SX127X_IRQ_LORA_CRCERR_MASK) > 0 {
 		select {
 		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventCrcError, IRQStatus: uint16(st)}:
@@ -640,6 +704,33 @@ func bandwidth(bw uint8) uint8 {
 		return SX127X_LORA_BW_250_0
 	case lora.Bandwidth_500_0:
 		return SX127X_LORA_BW_500_0
+	default:
+		return 0
+	}
+}
+
+func bandwidthHz(bw uint8) uint32 {
+	switch bw {
+	case lora.Bandwidth_7_8:
+		return 7800
+	case lora.Bandwidth_10_4:
+		return 10400
+	case lora.Bandwidth_15_6:
+		return 15600
+	case lora.Bandwidth_20_8:
+		return 20800
+	case lora.Bandwidth_31_25:
+		return 31250
+	case lora.Bandwidth_41_7:
+		return 41700
+	case lora.Bandwidth_62_5:
+		return 62500
+	case lora.Bandwidth_125_0:
+		return 125000
+	case lora.Bandwidth_250_0:
+		return 250000
+	case lora.Bandwidth_500_0:
+		return 500000
 	default:
 		return 0
 	}
