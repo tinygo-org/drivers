@@ -34,8 +34,9 @@ type Device struct {
 	controller     RadioController      // to manage interrupts with the radio
 	deepSleep      bool                 // Internal Sleep state
 	deviceType     int                  // sx1272, sx1273, sx1276, sx1279 (defaults sx1276)
-	spiTxBuf       []byte               // global Tx buffer to avoid heap allocations in interrupt
-	spiRxBuf       []byte               // global Rx buffer to avoid heap allocations in interrupt
+	spiTxBuf       [1]byte              // global Tx buffer to avoid heap allocations in interrupt
+	spiRxBuf       [1]byte              // global Rx buffer to avoid heap allocations in interrupt
+	rxData         [256]byte            // received packet
 }
 
 // --------------------------------------------------
@@ -54,8 +55,6 @@ func New(spi drivers.SPI, rstPin pin.Output) *Device {
 	k := Device{
 		spi:            spi,
 		radioEventChan: make(chan lora.RadioEvent, RADIOEVENTCHAN_SIZE),
-		spiTxBuf:       make([]byte, SPI_BUFFER_SIZE),
-		spiRxBuf:       make([]byte, SPI_BUFFER_SIZE),
 	}
 	if rstPin != nil {
 		k.rstPin = rstPin.Set
@@ -103,13 +102,11 @@ func (d *Device) ReadRegister(reg uint8) uint8 {
 	}
 
 	// Send register
-	d.spiTxBuf = d.spiTxBuf[:0]
-	d.spiTxBuf = append(d.spiTxBuf, byte(reg&0x7f))
-	d.spi.Tx(d.spiTxBuf, nil)
+	d.spiTxBuf[0] = reg & 0x7f
+	d.spi.Tx(d.spiTxBuf[:], nil)
 	// Read value
-	d.spiRxBuf = d.spiRxBuf[:0]
-	d.spiRxBuf = append(d.spiRxBuf, 0)
-	d.spi.Tx(nil, d.spiRxBuf)
+	d.spiRxBuf[0] = 0
+	d.spi.Tx(nil, d.spiRxBuf[:])
 	if d.controller != nil {
 		d.controller.SetNss(true)
 	}
@@ -124,15 +121,12 @@ func (d *Device) WriteRegister(reg uint8, value uint8) uint8 {
 	}
 
 	// Send register
-	d.spiTxBuf = d.spiTxBuf[:0]
-	d.spiTxBuf = append(d.spiTxBuf, byte(reg|0x80))
-	d.spi.Tx(d.spiTxBuf, nil)
+	d.spiTxBuf[0] = reg | 0x80
+	d.spi.Tx(d.spiTxBuf[:], nil)
 	// Send value
-	d.spiTxBuf = d.spiTxBuf[:0]
-	d.spiTxBuf = append(d.spiTxBuf, byte(value))
-	d.spiRxBuf = d.spiRxBuf[:0]
-	d.spiRxBuf = append(d.spiRxBuf, 0)
-	d.spi.Tx(d.spiTxBuf, d.spiRxBuf)
+	d.spiTxBuf[0] = value
+	d.spiRxBuf[0] = 0
+	d.spi.Tx(d.spiTxBuf[:], d.spiRxBuf[:])
 	if d.controller != nil {
 		d.controller.SetNss(true)
 	}
@@ -488,6 +482,7 @@ func (d *Device) waitEvent(timeoutMs uint32) (lora.RadioEvent, bool) {
 }
 
 // Rx tries to receive a Lora packet (with timeout in milliseconds)
+// The returned slice is only valid until the next call to Rx.
 func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	if d.loraConf.Freq == 0 {
 		return nil, lora.ErrUndefinedLoraConf
@@ -541,9 +536,9 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	pLen := d.ReadRegister(SX127X_REG_RX_NB_BYTES)
 	d.WriteRegister(SX127X_REG_FIFO_ADDR_PTR, d.ReadRegister(SX127X_REG_FIFO_RX_CURRENT_ADDR))
 
-	rxData := []uint8{}
-	for i := uint8(0); i < pLen; i++ {
-		rxData = append(rxData, d.ReadRegister(SX127X_REG_FIFO))
+	rxData := d.rxData[:pLen]
+	for i := range rxData {
+		rxData[i] = d.ReadRegister(SX127X_REG_FIFO)
 	}
 	return rxData, nil
 }
