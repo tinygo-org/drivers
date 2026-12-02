@@ -28,8 +28,12 @@ var (
 	SX127X_SPI      = machine.SPI0
 )
 
-func dioIrqHandler(machine.Pin) {
-	loraRadio.HandleInterrupt()
+// risingEdge returns a pin.InterruptFunc that calls its callback on the rising edge of p.
+func risingEdge(p machine.Pin) func(func()) error {
+	return func(callback func()) error {
+		p.Configure(machine.PinConfig{Mode: machine.PinInputPulldown})
+		return p.SetInterrupt(machine.PinRising, func(machine.Pin) { callback() })
+	}
 }
 
 func main() {
@@ -43,7 +47,7 @@ func main() {
 
 	println("main: create and start SX127x driver")
 	loraRadio = sx127x.New(SX127X_SPI, SX127X_PIN_RST)
-	loraRadio.SetRadioController(sx127x.NewRadioControl(SX127X_PIN_CS, SX127X_PIN_DIO0, SX127X_PIN_DIO1))
+	loraRadio.SetRadioController(sx127x.NewRadioControl(SX127X_PIN_CS, risingEdge(SX127X_PIN_DIO0), risingEdge(SX127X_PIN_DIO1)))
 
 	loraRadio.Reset()
 	state := loraRadio.DetectDevice()

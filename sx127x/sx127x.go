@@ -6,10 +6,10 @@ package sx127x
 
 import (
 	"errors"
-	"machine"
 	"time"
 
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/internal/pin"
 	"tinygo.org/x/drivers/lora"
 )
 
@@ -22,7 +22,7 @@ const (
 // Device wraps an SPI connection to a SX127x device.
 type Device struct {
 	spi            drivers.SPI          // SPI bus for module communication
-	rstPin         machine.Pin          // GPIO for reset
+	rstPin         pin.OutputFunc       // GPIO for reset
 	radioEventChan chan lora.RadioEvent // Channel for Receiving events
 	loraConf       lora.Config          // Current Lora configuration
 	controller     RadioController      // to manage interrupts with the radio
@@ -43,13 +43,16 @@ func (d *Device) GetRadioEventChan() chan lora.RadioEvent {
 }
 
 // New creates a new SX127x connection. The SPI bus must already be configured.
-func New(spi drivers.SPI, rstPin machine.Pin) *Device {
+// rstPin may be nil if the reset pin is not connected.
+func New(spi drivers.SPI, rstPin pin.Output) *Device {
 	k := Device{
 		spi:            spi,
-		rstPin:         rstPin,
 		radioEventChan: make(chan lora.RadioEvent, RADIOEVENTCHAN_SIZE),
 		spiTxBuf:       make([]byte, SPI_BUFFER_SIZE),
 		spiRxBuf:       make([]byte, SPI_BUFFER_SIZE),
+	}
+	if rstPin != nil {
+		k.rstPin = rstPin.Set
 	}
 	return &k
 }
@@ -70,8 +73,11 @@ func (d *Device) SetDeviceType(devType int) {
 	d.deviceType = devType
 }
 
-// Reset re-initialize the sx127x device
+// Reset re-initialize the sx127x device. It does nothing if no reset pin is set.
 func (d *Device) Reset() {
+	if d.rstPin == nil {
+		return
+	}
 	d.rstPin.Low()
 	time.Sleep(100 * time.Millisecond)
 	d.rstPin.High()
