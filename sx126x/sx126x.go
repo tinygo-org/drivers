@@ -49,7 +49,7 @@ type Device struct {
 	deviceType     int                  // sx1261,sx1262,sx1268 (defaults sx1261)
 	spiTxBuf       []byte               // global Tx buffer to avoid heap allocations in interrupt
 	spiRxBuf       []byte               // global Rx buffer to avoid heap allocations in interrupt
-
+	pktBuf         [SX126X_MAX_PACKET_LENGTH]byte
 }
 
 // New creates a new SX126x connection.
@@ -223,8 +223,8 @@ func (d *Device) CalibrateImage(freq uint32) {
 		calFreq[0] = 0xE1
 		calFreq[1] = 0xE9
 	} else if freq > 850000000 {
-		calFreq[0] = 0xD7
-		calFreq[1] = 0xD8
+		calFreq[0] = SX126X_CAL_IMG_863_MHZ_1
+		calFreq[1] = SX126X_CAL_IMG_863_MHZ_2
 	} else if freq > 770000000 {
 		calFreq[0] = 0xC1
 		calFreq[1] = 0xC5
@@ -299,6 +299,21 @@ func (d *Device) ReadBuffer(size uint8) []uint8 {
 	return ret
 }
 
+// readBufferAt reads size bytes from the data buffer starting at offset.
+// Sends ReadBuffer opcode, offset and a NOP for the status byte (SX1261/2 DS 13.2.4).
+func (d *Device) readBufferAt(offset, size uint8) []uint8 {
+	d.CheckDeviceReady()
+	d.controller.SetNss(false)
+	d.spiTxBuf = d.spiTxBuf[:0]
+	d.spiTxBuf = append(d.spiTxBuf, SX126X_CMD_READ_BUFFER, offset, SX126X_CMD_NOP)
+	d.spi.Tx(d.spiTxBuf, nil)
+	d.spiRxBuf = d.spiRxBuf[:size]
+	d.spi.Tx(nil, d.spiRxBuf)
+	d.controller.SetNss(true)
+	d.controller.WaitWhileBusy()
+	return d.spiRxBuf
+}
+
 // --------------------------------------------------
 // DIO and IRQ
 // --------------------------------------------------
@@ -358,8 +373,7 @@ func (d *Device) GetPacketType() (packetType uint8) {
 // GetDeviceErrors returns current Device Errors
 func (d *Device) GetDeviceErrors() uint16 {
 	r := d.ExecGetCommand(SX126X_CMD_GET_DEVICE_ERRORS, 2)
-	ret := uint16(r[0]<<8 + r[1])
-	return ret
+	return uint16(r[0])<<8 | uint16(r[1])
 }
 
 // ClearDeviceErrors clears device Errors
@@ -372,7 +386,7 @@ func (d *Device) ClearDeviceErrors() {
 // Lora: NbPktReceived, NbPktCrcError, NbPktHeaderErr
 func (d *Device) GetLoraStats() (nbPktReceived, nbPktCrcError, nbPktHeaderErr uint16) {
 	r := d.ExecGetCommand(SX126X_CMD_GET_STATS, 6)
-	return uint16(r[0]<<8 | r[1]), uint16(r[2]<<8 | r[3]), uint16(r[4]<<8 | r[5])
+	return uint16(r[0])<<8 | uint16(r[1]), uint16(r[2])<<8 | uint16(r[3]), uint16(r[4])<<8 | uint16(r[5])
 }
 
 // ---------------------------------------
@@ -578,7 +592,7 @@ func (d *Device) SetCrc(enable bool) {
 	if enable {
 		d.loraConf.Crc = lora.CRCOn
 	} else {
-		d.loraConf.Crc = lora.CRCOn
+		d.loraConf.Crc = lora.CRCOff
 	}
 }
 
@@ -697,11 +711,8 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	}
 
 	pLen, pStart := d.GetRxBufferStatus()
-	d.SetBufferBaseAddress(0, pStart+1)
-	pkt := d.ReadBuffer(pLen + 1)
-	pkt = pkt[1:]
-
-	return pkt, nil
+	n := copy(d.pktBuf[:], d.readBufferAt(pStart, pLen))
+	return d.pktBuf[:n], nil
 }
 
 // HandleInterrupt must be called by main code on DIO state change.
@@ -711,21 +722,21 @@ func (d *Device) HandleInterrupt() {
 
 	if (st & SX126X_IRQ_RX_DONE) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventRxDone, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventRxDone, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
 
 	if (st & SX126X_IRQ_TX_DONE) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventTxDone, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventTxDone, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
 
 	if (st & SX126X_IRQ_TIMEOUT) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventTimeout, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventTimeout, IRQStatus: uint16(st)}:
 		default:
 		}
 
@@ -733,7 +744,7 @@ func (d *Device) HandleInterrupt() {
 
 	if (st & SX126X_IRQ_CRC_ERR) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventCrcError, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventCrcError, IRQStatus: uint16(st)}:
 
 		default:
 		}
