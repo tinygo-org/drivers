@@ -13,12 +13,13 @@ import (
 )
 
 var (
-	errWaitWhileBusyTimeout   = errors.New("WaitWhileBusy Timeout")
-	errLowPowerTxNotSupported = errors.New("RFSWITCH_TX_LP not supported")
-	errRadioNotFound          = errors.New("LoRa radio not found")
-	errUnexpectedRxRadioEvent = errors.New("Unexpected Radio Event during RX")
-	errUnexpectedTxRadioEvent = errors.New("Unexpected Radio Event during TX")
-	errPacketTooLong          = errors.New("packet longer than 255 bytes")
+	errWaitWhileBusyTimeout    = errors.New("WaitWhileBusy Timeout")
+	errLowPowerTxNotSupported  = errors.New("RFSWITCH_TX_LP not supported")
+	errRadioNotFound           = errors.New("LoRa radio not found")
+	errUnexpectedRxRadioEvent  = errors.New("Unexpected Radio Event during RX")
+	errUnexpectedTxRadioEvent  = errors.New("Unexpected Radio Event during TX")
+	errPacketTooLong           = errors.New("packet longer than 255 bytes")
+	errUnexpectedCadRadioEvent = errors.New("Unexpected Radio Event during CAD")
 )
 
 const (
@@ -261,6 +262,61 @@ func (d *Device) SetRxTxFallbackMode(fallbackMode uint8) {
 	d.ExecSetCommand(SX126X_CMD_SET_RX_TX_FALLBACK_MODE, p[:])
 }
 
+// SetRxDutyCycle alternates between RX and sleep until a packet is detected.
+// Periods are in RTC steps of 15.625 us.
+func (d *Device) SetRxDutyCycle(rxPeriod, sleepPeriod uint32) {
+	p := [6]uint8{
+		uint8(rxPeriod >> 16), uint8(rxPeriod >> 8), uint8(rxPeriod),
+		uint8(sleepPeriod >> 16), uint8(sleepPeriod >> 8), uint8(sleepPeriod),
+	}
+	d.ExecSetCommand(SX126X_CMD_SET_RX_DUTY_CYCLE, p[:])
+}
+
+// SetCad starts channel activity detection with the parameters from SetCadParams.
+func (d *Device) SetCad() {
+	d.ExecSetCommand(SX126X_CMD_SET_CAD, nil)
+}
+
+// SetCadParams sets the channel activity detection parameters.
+// timeout is in RTC steps and only used with SX126X_CAD_GOTO_RX.
+func (d *Device) SetCadParams(symbolNum, detPeak, detMin, exitMode uint8, timeout uint32) {
+	p := [7]uint8{symbolNum, detPeak, detMin, exitMode, uint8(timeout >> 16), uint8(timeout >> 8), uint8(timeout)}
+	d.ExecSetCommand(SX126X_CMD_SET_CAD_PARAMS, p[:])
+}
+
+// SetDio2AsRfSwitchCtrl lets DIO2 drive the RF switch, high in TX and low otherwise.
+func (d *Device) SetDio2AsRfSwitchCtrl(enable bool) {
+	p := [1]uint8{SX126X_DIO2_AS_IRQ}
+	if enable {
+		p[0] = SX126X_DIO2_AS_RF_SWITCH
+	}
+	d.ExecSetCommand(SX126X_CMD_SET_DIO2_AS_RF_SWITCH_CTRL, p[:])
+}
+
+// SetDio3AsTcxoCtrl lets DIO3 power a TCXO with the given SX126X_DIO3_OUTPUT voltage.
+// delay is the TCXO startup time in RTC steps.
+func (d *Device) SetDio3AsTcxoCtrl(voltage uint8, delay uint32) {
+	p := [4]uint8{voltage, uint8(delay >> 16), uint8(delay >> 8), uint8(delay)}
+	d.ExecSetCommand(SX126X_CMD_SET_DIO3_AS_TCXO_CTRL, p[:])
+}
+
+// SetLoraSymbNumTimeout sets the number of symbols to wait for a valid LoRa packet.
+// Encoding and register write follow SX126xSetLoRaSymbNumTimeout in Semtech LoRaMac-node sx126x.c.
+func (d *Device) SetLoraSymbNumTimeout(symbNum uint8) {
+	mant := (min(symbNum, 248) + 1) >> 1
+	exp := uint8(0)
+	for mant > 31 {
+		mant = (mant + 3) >> 2
+		exp++
+	}
+	p := [1]uint8{mant << (2*exp + 1)}
+	d.ExecSetCommand(SX126X_CMD_SET_LORA_SYMB_NUM_TIMEOUT, p[:])
+	if symbNum != 0 {
+		r := [1]uint8{exp + mant<<3}
+		d.WriteRegister(SX126X_REG_LR_SYNCH_TIMEOUT, r[:])
+	}
+}
+
 // --------------------------------------------------
 // Registers and Buffers
 // --------------------------------------------------
@@ -400,6 +456,25 @@ func (d *Device) ClearDeviceErrors() {
 func (d *Device) GetLoraStats() (nbPktReceived, nbPktCrcError, nbPktHeaderErr uint16) {
 	r := d.ExecGetCommand(SX126X_CMD_GET_STATS, 6)
 	return uint16(r[0])<<8 | uint16(r[1]), uint16(r[2])<<8 | uint16(r[3]), uint16(r[4])<<8 | uint16(r[5])
+}
+
+// ResetStats resets the packet statistics.
+func (d *Device) ResetStats() {
+	var p [6]uint8
+	d.ExecSetCommand(SX126X_CMD_RESET_STATS, p[:])
+}
+
+// GetPacketStatus returns the RSSI and SNR of the last LoRa packet received.
+// rssiPkt and signalRssiPkt are in dBm, snrPkt is in dB.
+func (d *Device) GetPacketStatus() (rssiPkt int16, snrPkt int8, signalRssiPkt int16) {
+	r := d.ExecGetCommand(SX126X_CMD_GET_PACKET_STATUS, 3)
+	return -int16(r[0]) / 2, int8(r[1]) / 4, -int16(r[2]) / 2
+}
+
+// GetRssiInst returns the instantaneous RSSI in dBm while in RX mode.
+func (d *Device) GetRssiInst() int16 {
+	r := d.ExecGetCommand(SX126X_CMD_GET_RSSI_INST, 1)
+	return -int16(r[0]) / 2
 }
 
 // ---------------------------------------
@@ -731,6 +806,67 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	return d.pktBuf[:n], nil
 }
 
+// Cad runs channel activity detection with the current Lora configuration.
+// It returns true if LoRa activity was detected.
+func (d *Device) Cad() (bool, error) {
+	if d.loraConf.Freq == 0 {
+		return false, lora.ErrUndefinedLoraConf
+	}
+
+	if d.controller != nil {
+		if err := d.controller.SetRfSwitchMode(RFSWITCH_RX); err != nil {
+			return false, err
+		}
+	}
+
+	d.ClearIrqStatus(SX126X_IRQ_ALL)
+	irqVal := uint16(SX126X_IRQ_CAD_DONE | SX126X_IRQ_CAD_DETECTED)
+	d.SetStandby()
+	d.SetPacketType(SX126X_PACKET_TYPE_LORA)
+	d.SetRfFrequency(d.loraConf.Freq)
+	d.SetModulationParams(d.loraConf.Sf, bandwidth(d.loraConf.Bw), d.loraConf.Cr, d.loraConf.Ldr)
+	d.SetPacketParam(d.loraConf.Preamble, d.loraConf.HeaderType, d.loraConf.Crc, 0xFF, d.loraConf.Iq)
+	d.SetDioIrqParams(irqVal, irqVal, SX126X_IRQ_NONE, SX126X_IRQ_NONE)
+	d.SetCadParams(SX126X_CAD_ON_2_SYMB, cadDetPeak(d.loraConf.Sf), cadDetMin, SX126X_CAD_GOTO_STDBY, 0)
+	d.SetCad()
+
+	msg := <-d.GetRadioEventChan()
+	if msg.EventType != lora.RadioEventCadDone {
+		return false, errUnexpectedCadRadioEvent
+	}
+	return msg.IRQStatus&SX126X_IRQ_CAD_DETECTED != 0, nil
+}
+
+// cadDetMin and cadDetPeak values are from Semtech AN1200.48, page 41.
+const cadDetMin = 10
+
+func cadDetPeak(sf uint8) uint8 {
+	switch {
+	case sf <= lora.SpreadingFactor8:
+		return 22
+	case sf == lora.SpreadingFactor9:
+		return 23
+	case sf == lora.SpreadingFactor10:
+		return 24
+	case sf == lora.SpreadingFactor11:
+		return 25
+	default:
+		return 28
+	}
+}
+
+// RandomU32 returns a random number generated from RF noise.
+// It leaves the radio in standby.
+func (d *Device) RandomU32() uint32 {
+	d.SetStandby()
+	d.SetDioIrqParams(SX126X_IRQ_NONE, SX126X_IRQ_NONE, SX126X_IRQ_NONE, SX126X_IRQ_NONE)
+	d.SetRx(SX126X_RX_TIMEOUT_INF)
+	r, _ := d.ReadRegister(SX126X_REG_RANDOM_NUMBER_0, 4)
+	v := uint32(r[0])<<24 | uint32(r[1])<<16 | uint32(r[2])<<8 | uint32(r[3])
+	d.SetStandby()
+	return v
+}
+
 // HandleInterrupt must be called by main code on DIO state change.
 func (d *Device) HandleInterrupt() {
 	st := d.GetIrqStatus()
@@ -756,6 +892,13 @@ func (d *Device) HandleInterrupt() {
 		default:
 		}
 
+	}
+
+	if (st & SX126X_IRQ_CAD_DONE) > 0 {
+		select {
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventCadDone, IRQStatus: uint16(st)}:
+		default:
+		}
 	}
 
 	if (st & SX126X_IRQ_CRC_ERR) > 0 {
