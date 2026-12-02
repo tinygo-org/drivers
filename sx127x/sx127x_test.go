@@ -27,6 +27,7 @@ type fakeRadio struct {
 func newTestDevice(t *testing.T) (*Device, *fakeRadio) {
 	f := &fakeRadio{t: t}
 	f.regs[SX127X_REG_VERSION] = 0x12
+	f.regs[SX127X_REG_OP_MODE] = SX127X_OPMODE_STANDBY
 	d := New(f, nil)
 	if err := d.SetRadioController(f); err != nil {
 		t.Fatal(err)
@@ -96,6 +97,10 @@ func (f *fakeRadio) writeReg(v byte) {
 		f.regs[SX127X_REG_IRQ_FLAGS] &^= v
 	case SX127X_REG_OP_MODE:
 		old := f.regs[SX127X_REG_OP_MODE] & SX127X_OPMODE_MASK
+		if old != SX127X_OPMODE_SLEEP {
+			// LongRangeMode only changes in sleep mode.
+			v = v&^SX127X_OPMODE_LORA | f.regs[SX127X_REG_OP_MODE]&SX127X_OPMODE_LORA
+		}
 		f.regs[SX127X_REG_OP_MODE] = v
 		if v&SX127X_OPMODE_MASK != old {
 			f.setMode(v & SX127X_OPMODE_MASK)
@@ -381,5 +386,19 @@ func TestRadioControl(t *testing.T) {
 	rc.SetNss(false)
 	if nss.level {
 		t.Error("NSS not low")
+	}
+}
+
+func TestSetOpModeLoraFromStandby(t *testing.T) {
+	d, f := newTestDevice(t)
+	d.Standby()
+	d.SetOpModeLora()
+	if f.regs[SX127X_REG_OP_MODE]&SX127X_OPMODE_LORA == 0 {
+		t.Error("LoRa mode not set from standby")
+	}
+	d.Standby()
+	d.SetOpModeFsk()
+	if f.regs[SX127X_REG_OP_MODE]&SX127X_OPMODE_LORA != 0 {
+		t.Error("FSK mode not set from standby")
 	}
 }
