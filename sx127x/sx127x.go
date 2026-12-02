@@ -13,6 +13,12 @@ import (
 	"tinygo.org/x/drivers/lora"
 )
 
+var (
+	errUnexpectedTxRadioEvent = errors.New("Unexpected Radio Event during TX")
+	errUnexpectedRxRadioEvent = errors.New("Unexpected Radio Event during RX")
+	errTxTimeout              = errors.New("TX timeout")
+)
+
 // So we can keep track of the origin of interruption
 const (
 	RADIOEVENTCHAN_SIZE = 1
@@ -164,22 +170,27 @@ func (d *Device) GetVersion() uint8 {
 
 // IsTransmitting tests if a packet transmission is in progress
 func (d *Device) IsTransmitting() bool {
-	return (d.ReadRegister(SX127X_REG_OP_MODE) & SX127X_OPMODE_TX) == SX127X_OPMODE_TX
+	return (d.ReadRegister(SX127X_REG_OP_MODE) & SX127X_OPMODE_MASK) == SX127X_OPMODE_TX
 }
 
-// LastPacketRSSI gives the RSSI of the last packet received
-func (d *Device) LastPacketRSSI() uint8 {
-	// section 5.5.5
-	var adjustValue uint8 = 157
-	if d.loraConf.Freq < 868000000 {
-		adjustValue = 164
+// LastPacketRSSI gives the RSSI in dBm of the last packet received.
+func (d *Device) LastPacketRSSI() int16 {
+	// SX1276/77/78/79 DS section 5.5.5, the LF port is used below 525 MHz.
+	rssi := int16(d.ReadRegister(SX127X_REG_PKT_RSSI_VALUE))
+	if d.loraConf.Freq < 525000000 {
+		rssi -= 164
+	} else {
+		rssi -= 157
 	}
-	return d.ReadRegister(SX127X_REG_PKT_RSSI_VALUE) - adjustValue
+	if snr := d.LastPacketSNR(); snr < 0 {
+		rssi += int16(snr)
+	}
+	return rssi
 }
 
-// LastPacketSNR gives the SNR of the last packet received
-func (d *Device) LastPacketSNR() uint8 {
-	return uint8(d.ReadRegister(SX127X_REG_PKT_SNR_VALUE) / 4)
+// LastPacketSNR gives the SNR in dB of the last packet received.
+func (d *Device) LastPacketSNR() int8 {
+	return int8(d.ReadRegister(SX127X_REG_PKT_SNR_VALUE)) / 4
 }
 
 // GetRSSI returns current RSSI
@@ -310,8 +321,8 @@ func (d *Device) SetFrequency(frequency uint32) {
 
 // SetBandwidth updates the bandwidth the LoRa module is using
 func (d *Device) SetBandwidth(bw uint8) {
-	d.loraConf.Bw = bandwidth(bw)
-	d.WriteRegister(SX127X_REG_MODEM_CONFIG_1, (d.ReadRegister(SX127X_REG_MODEM_CONFIG_1)&0x0f)|(bw<<4))
+	d.loraConf.Bw = bw
+	d.WriteRegister(SX127X_REG_MODEM_CONFIG_1, (d.ReadRegister(SX127X_REG_MODEM_CONFIG_1)&0x0f)|(bandwidth(bw)<<4))
 }
 
 // SetCodingRate updates the coding rate the LoRa module is using
@@ -400,6 +411,10 @@ func (d *Device) SetPublicNetwork(enabled bool) {
 
 // Tx sends a lora packet, (with timeout)
 func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
+	if d.loraConf.Freq == 0 {
+		return lora.ErrUndefinedLoraConf
+	}
+
 	d.SetOpModeLora()
 	d.SetOpMode(SX127X_OPMODE_SLEEP)
 
@@ -418,6 +433,7 @@ func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 	d.SetCrc(d.loraConf.Crc == lora.CRCOn)
 	d.SetTxPower(d.loraConf.LoraTxPowerDBm)
 	d.SetHeaderType(d.loraConf.HeaderType)
+	d.SetLowDataRateOptim(d.loraConf.Ldr)
 	d.SetAgcAuto(SX127X_AGC_AUTO_ON)
 
 	// set the IRQ mapping DIO0=TxDone DIO1=NOP DIO2=NOP
@@ -443,11 +459,32 @@ func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 	// Enable TX
 	d.SetOpMode(SX127X_OPMODE_TX)
 
-	msg := <-d.GetRadioEventChan()
+	msg, ok := d.waitEvent(timeoutMs)
+	if !ok {
+		d.SetOpMode(SX127X_OPMODE_STANDBY)
+		return errTxTimeout
+	}
 	if msg.EventType != lora.RadioEventTxDone {
-		return errors.New("Unexpected Radio Event while TX " + string(0x30+msg.EventType))
+		return errUnexpectedTxRadioEvent
 	}
 	return nil
+}
+
+// waitEvent waits up to timeoutMs for a radio event.
+func (d *Device) waitEvent(timeoutMs uint32) (lora.RadioEvent, bool) {
+	start := time.Now()
+	timeout := time.Duration(timeoutMs) * time.Millisecond
+	for {
+		select {
+		case msg := <-d.radioEventChan:
+			return msg, true
+		default:
+		}
+		if time.Since(start) >= timeout {
+			return lora.RadioEvent{}, false
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // Rx tries to receive a Lora packet (with timeout in milliseconds)
@@ -474,6 +511,7 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	d.SetCrc(d.loraConf.Crc == lora.CRCOn)
 	d.SetTxPower(d.loraConf.LoraTxPowerDBm)
 	d.SetHeaderType(d.loraConf.HeaderType)
+	d.SetLowDataRateOptim(d.loraConf.Ldr)
 	d.SetAgcAuto(SX127X_AGC_AUTO_ON)
 
 	// set the IRQ mapping DIO0=RxDone DIO1=RxTimeout DIO2=NOP
@@ -487,15 +525,13 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	// Go routine is a workaround to stop the Continuous RX and fire a timeout Event
 	d.SetOpMode(SX127X_OPMODE_RX)
 
-	var msg lora.RadioEvent
-	select {
-	case msg = <-d.radioEventChan:
-		if msg.EventType != lora.RadioEventRxDone {
-			return nil, errors.New("Unexpected Radio Event while RX " + string(0x30+msg.EventType))
-		}
-	case <-time.After(time.Millisecond * time.Duration(timeoutMs)):
+	msg, ok := d.waitEvent(timeoutMs)
+	if !ok {
 		d.SetOpMode(SX127X_OPMODE_STANDBY)
 		return nil, nil
+	}
+	if msg.EventType != lora.RadioEventRxDone {
+		return nil, errUnexpectedRxRadioEvent
 	}
 
 	// Get the received payload
@@ -560,28 +596,28 @@ func (d *Device) HandleInterrupt() {
 
 	if (st & SX127X_IRQ_LORA_RXDONE_MASK) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventRxDone, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventRxDone, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
 
 	if (st & SX127X_IRQ_LORA_TXDONE_MASK) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventTxDone, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventTxDone, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
 
 	if (st & SX127X_IRQ_LORA_RXTOUT_MASK) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventTimeout, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventTimeout, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
 
 	if (st & SX127X_IRQ_LORA_CRCERR_MASK) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventCrcError, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventCrcError, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
