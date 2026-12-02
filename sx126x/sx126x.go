@@ -18,6 +18,7 @@ var (
 	errRadioNotFound          = errors.New("LoRa radio not found")
 	errUnexpectedRxRadioEvent = errors.New("Unexpected Radio Event during RX")
 	errUnexpectedTxRadioEvent = errors.New("Unexpected Radio Event during TX")
+	errPacketTooLong          = errors.New("packet longer than 255 bytes")
 )
 
 const (
@@ -47,19 +48,22 @@ type Device struct {
 	controller     RadioController      // to manage interactions with the radio
 	deepSleep      bool                 // Internal Sleep state
 	deviceType     int                  // sx1261,sx1262,sx1268 (defaults sx1261)
-	spiTxBuf       []byte               // global Tx buffer to avoid heap allocations in interrupt
-	spiRxBuf       []byte               // global Rx buffer to avoid heap allocations in interrupt
+	spiTxBuf       []byte               // slice of txBuf
+	spiRxBuf       []byte               // slice of rxBuf
+	txBuf          [SPI_BUFFER_SIZE + 2]byte
+	rxBuf          [SPI_BUFFER_SIZE]byte
 	pktBuf         [SX126X_MAX_PACKET_LENGTH]byte
 }
 
 // New creates a new SX126x connection.
 func New(spi drivers.SPI) *Device {
-	return &Device{
+	d := &Device{
 		spi:            spi,
 		radioEventChan: make(chan lora.RadioEvent, RADIOEVENTCHAN_SIZE),
-		spiTxBuf:       make([]byte, SPI_BUFFER_SIZE),
-		spiRxBuf:       make([]byte, SPI_BUFFER_SIZE),
 	}
+	d.spiTxBuf = d.txBuf[:0]
+	d.spiRxBuf = d.rxBuf[:0]
+	return d
 }
 
 const (
@@ -137,17 +141,19 @@ func (d *Device) DetectDevice() bool {
 
 // SetSleep sets the device in SLEEP mode with the lowest current consumption possible.
 func (d *Device) SetSleep() {
-	d.ExecSetCommand(SX126X_CMD_SET_SLEEP, []uint8{SX126X_SLEEP_START_WARM | SX126X_SLEEP_RTC_OFF})
+	p := [1]uint8{SX126X_SLEEP_START_WARM | SX126X_SLEEP_RTC_OFF}
+	d.ExecSetCommand(SX126X_CMD_SET_SLEEP, p[:])
 }
 
 // SetStandby sets the device in a configuration mode which is at an intermediate level of consumption
 func (d *Device) SetStandby() {
-	d.ExecSetCommand(SX126X_CMD_SET_STANDBY, []uint8{SX126X_STANDBY_RC})
+	p := [1]uint8{SX126X_STANDBY_RC}
+	d.ExecSetCommand(SX126X_CMD_SET_STANDBY, p[:])
 }
 
 // SetFs sets the device in frequency synthesis mode where the PLL is locked to the carrier frequency.
 func (d *Device) SetFs() {
-	d.ExecSetCommand(SX126X_CMD_SET_FS, []uint8{})
+	d.ExecSetCommand(SX126X_CMD_SET_FS, nil)
 }
 
 // SetTxContinuousWave set device in test mode to generate a continuous wave (RF tone)
@@ -155,7 +161,7 @@ func (d *Device) SetTxContinuousWave() {
 	if d.controller != nil {
 		d.controller.SetRfSwitchMode(RFSWITCH_TX_HP)
 	}
-	d.ExecSetCommand(SX126X_CMD_SET_TX_CONTINUOUS_WAVE, []uint8{})
+	d.ExecSetCommand(SX126X_CMD_SET_TX_CONTINUOUS_WAVE, nil)
 }
 
 // SetTxContinuousPreamble set device in test mode to constantly modulate LoRa preamble symbols.
@@ -165,7 +171,7 @@ func (d *Device) SetTxContinuousPreamble() {
 	if d.controller != nil {
 		d.controller.SetRfSwitchMode(RFSWITCH_TX_HP)
 	}
-	d.ExecSetCommand(SX126X_CMD_SET_TX_INFINITE_PREAMBLE, []uint8{})
+	d.ExecSetCommand(SX126X_CMD_SET_TX_INFINITE_PREAMBLE, nil)
 }
 
 // SetTx() sets the device in TX mode
@@ -206,13 +212,13 @@ func (d *Device) StopTimerOnPreamble(enable bool) {
 
 // SetRegulatorMode sets the regulator more (depends on hardware implementation)
 func (d *Device) SetRegulatorMode(mode uint8) {
-	p := []uint8{mode}
+	p := [1]uint8{mode}
 	d.ExecSetCommand(SX126X_CMD_SET_REGULATOR_MODE, p[:])
 }
 
 // Calibrate starts the calibration of a block defined by calibParam
 func (d *Device) Calibrate(calibParam uint8) {
-	p := []uint8{calibParam}
+	p := [1]uint8{calibParam}
 	d.ExecSetCommand(SX126X_CMD_CALIBRATE, p[:])
 }
 
@@ -251,7 +257,8 @@ func (d *Device) SetPaConfig(paDutyCycle, hpMax, deviceSel, paLut uint8) {
 
 // SetRxTxFallbackMode defines into which mode the chip goes after a successful transmission or after a packet reception.
 func (d *Device) SetRxTxFallbackMode(fallbackMode uint8) {
-	d.ExecSetCommand(SX126X_CMD_SET_RX_TX_FALLBACK_MODE, []uint8{fallbackMode})
+	p := [1]uint8{fallbackMode}
+	d.ExecSetCommand(SX126X_CMD_SET_RX_TX_FALLBACK_MODE, p[:])
 }
 
 // --------------------------------------------------
@@ -286,11 +293,17 @@ func (d *Device) WriteRegister(addr uint16, data []uint8) {
 	d.controller.WaitWhileBusy()
 }
 
-// WriteBuffer write data from current buffer position
+// WriteBuffer writes data to the data buffer starting at offset 0.
 func (d *Device) WriteBuffer(data []uint8) {
-	p := []uint8{0}
-	p = append(p, data...)
-	d.ExecSetCommand(SX126X_CMD_WRITE_BUFFER, p)
+	d.CheckDeviceReady()
+	d.deepSleep = false
+	d.controller.SetNss(false)
+	d.spiTxBuf = d.spiTxBuf[:0]
+	d.spiTxBuf = append(d.spiTxBuf, SX126X_CMD_WRITE_BUFFER, 0)
+	d.spiTxBuf = append(d.spiTxBuf, data...)
+	d.spi.Tx(d.spiTxBuf, nil)
+	d.controller.SetNss(true)
+	d.controller.WaitWhileBusy()
 }
 
 // ReadBuffer Reads size bytes from current buffer position
@@ -462,7 +475,7 @@ func (d *Device) SetCurrentLimit(limit uint8) {
 		limit = 140
 	}
 	rawLimit := uint8(float32(limit) / 2.5)
-	p := []uint8{rawLimit}
+	p := [1]uint8{rawLimit}
 	d.WriteRegister(SX126X_REG_OCP_CONFIGURATION, p[:])
 }
 
@@ -649,6 +662,9 @@ func (d *Device) LoraConfig(cnf lora.Config) {
 func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 	if d.loraConf.Freq == 0 {
 		return lora.ErrUndefinedLoraConf
+	}
+	if len(pkt) > SX126X_MAX_PACKET_LENGTH {
+		return errPacketTooLong
 	}
 
 	if d.controller != nil {
