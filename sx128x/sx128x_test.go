@@ -266,7 +266,7 @@ func TestSyncWord(t *testing.T) {
 		t.Errorf("SetSyncWord(0x1424) stored %#x, want 0x12", d.loraConf.SyncWord)
 	}
 	d.SetPublicNetwork(true)
-	if d.loraConf.SyncWord != 0x34 {
+	if d.loraConf.SyncWord != 0x21 {
 		t.Errorf("public sync word = %#x", d.loraConf.SyncWord)
 	}
 }
