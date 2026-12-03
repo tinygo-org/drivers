@@ -408,3 +408,16 @@ func TestSetOpModeLoraFromStandby(t *testing.T) {
 		t.Error("FSK mode not set from standby")
 	}
 }
+
+func TestInterruptHandlerNoSpi(t *testing.T) {
+	d, f := newTestDevice(t)
+	d.LoraConfig(testConfig())
+	f.regs[SX127X_REG_IRQ_FLAGS] = SX127X_IRQ_LORA_RXDONE_MASK
+	f.handler()
+	if f.regs[SX127X_REG_IRQ_FLAGS] != SX127X_IRQ_LORA_RXDONE_MASK {
+		t.Error("interrupt handler used SPI")
+	}
+	if len(d.radioEventChan) != 0 {
+		t.Error("interrupt handler sent an event")
+	}
+}
