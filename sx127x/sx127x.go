@@ -32,6 +32,7 @@ type Device struct {
 	spi            drivers.SPI          // SPI bus for module communication
 	rstPin         pin.OutputFunc       // GPIO for reset
 	radioEventChan chan lora.RadioEvent // Channel for Receiving events
+	irqPending     chan struct{}        // set by the DIO interrupt
 	loraConf       lora.Config          // Current Lora configuration
 	controller     RadioController      // to manage interrupts with the radio
 	deepSleep      bool                 // Internal Sleep state
@@ -57,6 +58,7 @@ func New(spi drivers.SPI, rstPin pin.Output) *Device {
 	k := Device{
 		spi:            spi,
 		radioEventChan: make(chan lora.RadioEvent, RADIOEVENTCHAN_SIZE),
+		irqPending:     make(chan struct{}, 1),
 	}
 	if rstPin != nil {
 		k.rstPin = rstPin.Set
@@ -70,7 +72,15 @@ func (d *Device) SetRadioController(rc RadioController) error {
 	if err := d.controller.Init(); err != nil {
 		return err
 	}
-	return d.controller.SetupInterrupts(d.HandleInterrupt)
+	return d.controller.SetupInterrupts(d.signalInterrupt)
+}
+
+// signalInterrupt runs in interrupt context, so it must not use SPI.
+func (d *Device) signalInterrupt() {
+	select {
+	case d.irqPending <- struct{}{}:
+	default:
+	}
 }
 
 // Specify device type (sx1272, sx1273, sx1276, sx1279)
@@ -456,6 +466,11 @@ func (d *Device) waitEvent(timeoutMs uint32) (lora.RadioEvent, bool) {
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	for {
 		select {
+		case <-d.irqPending:
+			d.HandleInterrupt()
+		default:
+		}
+		select {
 		case msg := <-d.radioEventChan:
 			return msg, true
 		default:
@@ -645,7 +660,8 @@ func (d *Device) RandomU32() uint32 {
 	return rnd
 }
 
-// HandleInterrupt must be called by main code on DIO state change.
+// HandleInterrupt reads and clears the IRQ flags and sends the matching radio events.
+// It uses SPI, so call it from main code and not from an interrupt handler.
 func (d *Device) HandleInterrupt() {
 
 	// Get IRQ and clear
