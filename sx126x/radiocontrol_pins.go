@@ -62,10 +62,7 @@ func (rc *RadioControl) SetupInterrupts(handler func()) error {
 	if rc.dio1Pin == nil {
 		return nil
 	}
-	if err := rc.dio1Pin(handler); err != nil {
-		return errRadioNotFound
-	}
-	return nil
+	return rc.dio1Pin(handler)
 }
 
 func (rc *RadioControl) SetRfSwitchMode(mode int) error {

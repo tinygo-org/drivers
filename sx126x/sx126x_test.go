@@ -1,6 +1,7 @@
 package sx126x
 
 import (
+	"errors"
 	"testing"
 
 	"tinygo.org/x/drivers/lora"
@@ -522,5 +523,15 @@ func TestRadioControl(t *testing.T) {
 	busy.level = true
 	if err := rc.WaitWhileBusy(); err != errWaitWhileBusyTimeout {
 		t.Errorf("WaitWhileBusy() = %v, want timeout", err)
+	}
+}
+
+func TestRadioControlInterruptError(t *testing.T) {
+	var nss, busy, rx, txLow, txHigh fakePin
+	errDio := errors.New("dio1 failed")
+	dio1 := func(func()) error { return errDio }
+	rc := NewRadioControl(&nss, &busy, dio1, &rx, &txLow, &txHigh)
+	if err := rc.SetupInterrupts(func() {}); err != errDio {
+		t.Errorf("SetupInterrupts() = %v, want %v", err, errDio)
 	}
 }

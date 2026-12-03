@@ -15,7 +15,6 @@ import (
 var (
 	errWaitWhileBusyTimeout    = errors.New("WaitWhileBusy Timeout")
 	errLowPowerTxNotSupported  = errors.New("RFSWITCH_TX_LP not supported")
-	errRadioNotFound           = errors.New("LoRa radio not found")
 	errUnexpectedRxRadioEvent  = errors.New("Unexpected Radio Event during RX")
 	errUnexpectedTxRadioEvent  = errors.New("Unexpected Radio Event during TX")
 	errPacketTooLong           = errors.New("packet longer than 255 bytes")
@@ -102,9 +101,7 @@ func (d *Device) SetRadioController(rc RadioController) error {
 	if err := d.controller.Init(); err != nil {
 		return err
 	}
-	d.controller.SetupInterrupts(d.HandleInterrupt)
-
-	return nil
+	return d.controller.SetupInterrupts(d.HandleInterrupt)
 }
 
 // --------------------------------------------------
