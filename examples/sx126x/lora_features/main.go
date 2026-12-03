@@ -137,14 +137,17 @@ func testRxDutyCycle() {
 	// 30 ms Rx and 20 ms sleep, in 15.625 us steps.
 	radio.SetRxDutyCycle(1920, 1280)
 	start := time.Now()
-	select {
-	case ev := <-radio.GetRadioEventChan():
-		l, _ := radio.GetRxBufferStatus()
-		rssi, snr, _ := radio.GetPacketStatus()
-		println("   event:", ev.EventType, "after ms:", time.Since(start).Milliseconds(), "len:", l, "rssi:", rssi, "snr:", snr)
-	case <-time.After(30 * time.Second):
-		println("   no packet in 30s")
+	for time.Since(start) < 30*time.Second {
+		if ev, ok := radio.PollEvent(); ok {
+			l, _ := radio.GetRxBufferStatus()
+			rssi, snr, _ := radio.GetPacketStatus()
+			println("   event:", ev.EventType, "after ms:", time.Since(start).Milliseconds(), "len:", l, "rssi:", rssi, "snr:", snr)
+			radio.SetStandby()
+			return
+		}
+		time.Sleep(time.Millisecond)
 	}
+	println("   no packet in 30s")
 	radio.SetStandby()
 }
 
