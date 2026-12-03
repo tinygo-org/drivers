@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"errors"
 	"image/color"
 	"strings"
 	"time"
@@ -68,7 +68,7 @@ func drawPng(display *ili9341.Device) error {
 	png.SetCallback(buffer[:], func(data []uint16, x, y, w, h, width, height int16) {
 		err := display.DrawRGBBitmap(x, y, data[:w*h], w, h)
 		if err != nil {
-			errorMessage(fmt.Errorf("error drawPng: %s", err))
+			errorMessage(errors.New("error drawPng: " + err.Error()))
 		}
 	})
 
@@ -81,7 +81,7 @@ func drawJpeg(display *ili9341.Device) error {
 	jpeg.SetCallback(buffer[:], func(data []uint16, x, y, w, h, width, height int16) {
 		err := display.DrawRGBBitmap(x, y, data[:w*h], w, h)
 		if err != nil {
-			errorMessage(fmt.Errorf("error drawJpeg: %s", err))
+			errorMessage(errors.New("error drawJpeg: " + err.Error()))
 		}
 	})
 
@@ -91,7 +91,7 @@ func drawJpeg(display *ili9341.Device) error {
 
 func errorMessage(err error) {
 	for {
-		fmt.Printf("%s\r\n", err.Error())
+		println(err.Error())
 		time.Sleep(5 * time.Second)
 	}
 }

@@ -4,7 +4,6 @@ package main
 // Warning: this code has _not been tested_. It's only here as a smoke test.
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -46,9 +45,27 @@ func main() {
 			continue
 		}
 
-		fmt.Printf("Temperature: %.2f °C\n", float32(sensor.Temperature())/1000)
+		printHundredths("Temperature: ", sensor.Temperature()/10, " °C")
+		println()
 
 		accelX, accelY, accelZ := sensor.Acceleration()
-		fmt.Printf("Acceleration: %.2fg %.2fg %.2fg\n", float32(accelX)/1e6, float32(accelY)/1e6, float32(accelZ)/1e6)
+		printHundredths("Acceleration: ", accelX/10000, "g ")
+		printHundredths("", accelY/10000, "g ")
+		printHundredths("", accelZ/10000, "g")
+		println()
 	}
+}
+
+// printHundredths prints label, v/100 with two decimals and unit, without ending the line.
+func printHundredths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%100 < 10 {
+		pad = "0"
+	}
+	print(label, sign, v/100, ".", pad, v%100, unit)
 }

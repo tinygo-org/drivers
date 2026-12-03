@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -18,7 +17,7 @@ var (
 )
 
 func main() {
-	fmt.Printf("sdcard console\r\n")
+	println("sdcard console")
 
 	led := ledPin
 	led.Configure(machine.PinConfig{Mode: machine.PinOutput})
@@ -26,7 +25,7 @@ func main() {
 	sd := sdcard.New(spi, sckPin, sdoPin, sdiPin, csPin)
 	err := sd.Configure()
 	if err != nil {
-		fmt.Printf("%s\r\n", err.Error())
+		println(err.Error())
 		for {
 			time.Sleep(time.Hour)
 		}

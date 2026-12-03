@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -37,11 +36,14 @@ func main() {
 			if err != nil {
 				failMessage(err.Error())
 			}
-			fmt.Printf("CAN-ID: %03X dlc: %d data: ", msg.ID, msg.Dlc)
+			print("CAN-ID: ")
+			printHex(msg.ID, 3)
+			print(" dlc: ", msg.Dlc, " data: ")
 			for _, b := range msg.Data {
-				fmt.Printf("%02X ", b)
+				printHex(uint32(b), 2)
+				print(" ")
 			}
-			fmt.Print("\r\n")
+			println()
 		}
 		time.Sleep(time.Millisecond * 500)
 	}
@@ -51,5 +53,14 @@ func failMessage(msg string) {
 	for {
 		println(msg)
 		time.Sleep(1 * time.Second)
+	}
+}
+
+// printHex prints the lowest digits of v in uppercase hexadecimal.
+func printHex(v uint32, digits int) {
+	const hex = "0123456789ABCDEF"
+	for i := digits - 1; i >= 0; i-- {
+		n := v >> (4 * i) & 0xF
+		print(hex[n : n+1])
 	}
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -46,7 +45,9 @@ func main() {
 	err = spibus.Configure(spicfg)
 
 	cid := sdcard.CID()
-	fmt.Printf("name=%s\ncsd=\n%s\n", cid.ProductName(), csd.String())
+	println("name=" + cid.ProductName())
+	println("csd=")
+	println(csd.String())
 
 	bd, err := sd.NewBlockDevice(sdcard, csd.ReadBlockLen(), csd.NumberOfBlocks())
 	if err != nil {

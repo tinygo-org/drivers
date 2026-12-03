@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -42,7 +41,22 @@ func main() {
 		println(err.Error())
 		return
 	} else {
-		fmt.Printf("Temperature: %.2f \n", temp)
+		printHundredths("Temperature: ", int32(temp*100), " °C")
 	}
 	return
+}
+
+// printHundredths prints a line with v/100 using two decimals.
+func printHundredths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%100 < 10 {
+		pad = "0"
+	}
+	print(label, sign, v/100, ".", pad, v%100, unit)
+	println()
 }
