@@ -156,8 +156,10 @@ func (d *Device) SetPublicNetwork(enable bool) {
 	}
 }
 
+// The public value is the LoRaWAN 2.4 GHz sync word, see SYNC_WORD_PUBLIC_WW_2G4 in
+// https://github.com/Lora-net/SWL2001/blob/master/lbm/lbm_lib/smtc_modem_core/lr1mac/src/smtc_real/src/region_ww_2g4_defs.h
 const (
-	loraSyncWordPublic  = 0x34
+	loraSyncWordPublic  = 0x21
 	loraSyncWordPrivate = 0x12
 )
 

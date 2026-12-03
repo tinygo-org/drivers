@@ -148,7 +148,7 @@ func (d *Device) GetFirmwareVersion() (uint16, error) {
 	return uint16(b[0])<<8 | uint16(b[1]), nil
 }
 
-// SetLoRaSyncWord sets the 8 bit LoRa sync word, 0x12 for private and 0x34 for public networks.
+// SetLoRaSyncWord sets the 8 bit LoRa sync word, 0x12 for private and 0x21 for public LoRaWAN networks.
 // Each nibble goes in the upper nibble of a sync word register, as done by
 // https://github.com/jgromes/RadioLib/blob/master/src/modules/SX128x/SX128x.cpp
 func (d *Device) SetLoRaSyncWord(syncWord uint8) error {
