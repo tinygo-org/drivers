@@ -1,9 +1,9 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
+
 	"tinygo.org/x/drivers/bmi160"
 )
 
@@ -27,20 +27,41 @@ func main() {
 			println("Error reading temperature", err)
 			continue
 		}
-		fmt.Printf("Temperature: %.2f °C\n", float32(t)/1000)
+		printHundredths("Temperature: ", t/10, " °C")
+		println()
 
 		accelX, accelY, accelZ, err := sensor.ReadAcceleration()
 		if err != nil {
 			println("Error reading acceleration", err)
 			continue
 		}
-		fmt.Printf("Acceleration: %.2fg %.2fg %.2fg\n", float32(accelX)/1e6, float32(accelY)/1e6, float32(accelZ)/1e6)
+		printHundredths("Acceleration: ", accelX/10000, "g ")
+		printHundredths("", accelY/10000, "g ")
+		printHundredths("", accelZ/10000, "g")
+		println()
 
 		gyroX, gyroY, gyroZ, err := sensor.ReadRotation()
 		if err != nil {
 			println("Error reading rotation", err)
 			continue
 		}
-		fmt.Printf("Rotation: %.2f°/s %.2f°/s %.2f°/s\n", float32(gyroX)/1e6, float32(gyroY)/1e6, float32(gyroZ)/1e6)
+		printHundredths("Rotation: ", gyroX/10000, "°/s ")
+		printHundredths("", gyroY/10000, "°/s ")
+		printHundredths("", gyroZ/10000, "°/s")
+		println()
 	}
+}
+
+// printHundredths prints label, v/100 with two decimals and unit, without ending the line.
+func printHundredths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%100 < 10 {
+		pad = "0"
+	}
+	print(label, sign, v/100, ".", pad, v%100, unit)
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -28,7 +27,24 @@ func main() {
 			println(err)
 			return
 		}
-		fmt.Printf("%0.02f C : %0.02f F\n", temp, (temp*9/5)+32)
+		c := int32(temp * 100)
+		printHundredths("", c, " C : ")
+		printHundredths("", c*9/5+3200, " F")
+		println()
 		time.Sleep(time.Second)
 	}
+}
+
+// printHundredths prints label, v/100 with two decimals and unit, without ending the line.
+func printHundredths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%100 < 10 {
+		pad = "0"
+	}
+	print(label, sign, v/100, ".", pad, v%100, unit)
 }
