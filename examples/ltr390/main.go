@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -24,16 +23,28 @@ func main() {
 	}
 
 	for {
-		lux, err := sensor.ReadIlluminance()
-		if err != nil {
+		if lux, err := sensor.ReadIlluminance(); err != nil {
 			println("illuminance error:", err.Error())
+		} else {
+			printThousandths("Illuminance: ", lux, " lx")
 		}
-		uvi, err := sensor.ReadUVIndex()
-		if err != nil {
+		if uvi, err := sensor.ReadUVIndex(); err != nil {
 			println("uv index error:", err.Error())
+		} else {
+			printThousandths("UV index:    ", uvi, "")
 		}
-		fmt.Printf("Illuminance: %d.%03d lx\n", lux/1000, lux%1000)
-		fmt.Printf("UV index:    %d.%03d\n", uvi/1000, uvi%1000)
 		time.Sleep(time.Second)
 	}
+}
+
+// printThousandths prints a line with v/1000 using three decimals.
+func printThousandths(label string, v uint32, unit string) {
+	pad := ""
+	if v%1000 < 10 {
+		pad = "00"
+	} else if v%1000 < 100 {
+		pad = "0"
+	}
+	print(label, v/1000, ".", pad, v%1000, unit)
+	println()
 }
