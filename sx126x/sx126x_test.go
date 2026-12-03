@@ -535,3 +535,31 @@ func TestRadioControlInterruptError(t *testing.T) {
 		t.Errorf("SetupInterrupts() = %v, want %v", err, errDio)
 	}
 }
+
+func TestInterruptHandlerNoSpi(t *testing.T) {
+	d, f := newTestDevice(t)
+	f.irq = SX126X_IRQ_RX_DONE
+	f.handler()
+	if f.irq != SX126X_IRQ_RX_DONE {
+		t.Error("interrupt handler used SPI")
+	}
+	if len(d.radioEventChan) != 0 {
+		t.Error("interrupt handler sent an event")
+	}
+}
+
+func TestPollEvent(t *testing.T) {
+	d, f := newTestDevice(t)
+	if _, ok := d.PollEvent(); ok {
+		t.Error("PollEvent with no interrupt returned an event")
+	}
+	f.irq = SX126X_IRQ_RX_DONE
+	f.handler()
+	ev, ok := d.PollEvent()
+	if !ok || ev.EventType != lora.RadioEventRxDone {
+		t.Errorf("PollEvent = %v, %v, want RxDone", ev.EventType, ok)
+	}
+	if f.irq != 0 {
+		t.Error("PollEvent did not clear the IRQ status")
+	}
+}

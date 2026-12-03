@@ -44,6 +44,7 @@ type Device struct {
 	spi            drivers.SPI          // SPI bus for module communication
 	rstPin         pin.OutputFunc       // GPIO for reset pin
 	radioEventChan chan lora.RadioEvent // Channel for Receiving events
+	irqPending     chan struct{}        // set by the DIO1 or radio interrupt
 	loraConf       lora.Config          // Current Lora configuration
 	controller     RadioController      // to manage interactions with the radio
 	deepSleep      bool                 // Internal Sleep state
@@ -60,6 +61,7 @@ func New(spi drivers.SPI) *Device {
 	d := &Device{
 		spi:            spi,
 		radioEventChan: make(chan lora.RadioEvent, RADIOEVENTCHAN_SIZE),
+		irqPending:     make(chan struct{}, 1),
 	}
 	d.spiTxBuf = d.txBuf[:0]
 	d.spiRxBuf = d.rxBuf[:0]
@@ -101,7 +103,56 @@ func (d *Device) SetRadioController(rc RadioController) error {
 	if err := d.controller.Init(); err != nil {
 		return err
 	}
-	return d.controller.SetupInterrupts(d.HandleInterrupt)
+	return d.controller.SetupInterrupts(d.signalInterrupt)
+}
+
+// signalInterrupt runs in interrupt context, so it must not use SPI.
+func (d *Device) signalInterrupt() {
+	select {
+	case d.irqPending <- struct{}{}:
+	default:
+	}
+}
+
+// interruptEnabler is implemented by controllers that disable their interrupt
+// until the IRQ flags are cleared.
+type interruptEnabler interface {
+	EnableInterrupt()
+}
+
+func (d *Device) handlePending() {
+	d.HandleInterrupt()
+	if e, ok := d.controller.(interruptEnabler); ok {
+		e.EnableInterrupt()
+	}
+}
+
+// waitEvent handles pending interrupts in main code until a radio event arrives.
+func (d *Device) waitEvent() lora.RadioEvent {
+	for {
+		select {
+		case <-d.irqPending:
+			d.handlePending()
+		case msg := <-d.radioEventChan:
+			return msg
+		}
+	}
+}
+
+// PollEvent handles a pending interrupt and returns a radio event if there is one.
+// Use it to wait for events after SetRx, SetRxDutyCycle or SetCad.
+func (d *Device) PollEvent() (lora.RadioEvent, bool) {
+	select {
+	case <-d.irqPending:
+		d.handlePending()
+	default:
+	}
+	select {
+	case msg := <-d.radioEventChan:
+		return msg, true
+	default:
+		return lora.RadioEvent{}, false
+	}
 }
 
 // --------------------------------------------------
@@ -760,7 +811,7 @@ func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 	d.SetSyncWord(d.loraConf.SyncWord)
 	d.SetTx(timeoutMsToRtcSteps(timeoutMs))
 
-	msg := <-d.GetRadioEventChan()
+	msg := d.waitEvent()
 	if msg.EventType != lora.RadioEventTxDone {
 		return errUnexpectedTxRadioEvent
 	}
@@ -790,7 +841,7 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	d.SetDioIrqParams(irqVal, irqVal, SX126X_IRQ_NONE, SX126X_IRQ_NONE)
 	d.SetRx(timeoutMsToRtcSteps(timeoutMs))
 
-	msg := <-d.GetRadioEventChan()
+	msg := d.waitEvent()
 
 	if msg.EventType == lora.RadioEventTimeout {
 		return nil, nil
@@ -827,7 +878,7 @@ func (d *Device) Cad() (bool, error) {
 	d.SetCadParams(SX126X_CAD_ON_2_SYMB, cadDetPeak(d.loraConf.Sf), cadDetMin, SX126X_CAD_GOTO_STDBY, 0)
 	d.SetCad()
 
-	msg := <-d.GetRadioEventChan()
+	msg := d.waitEvent()
 	if msg.EventType != lora.RadioEventCadDone {
 		return false, errUnexpectedCadRadioEvent
 	}
@@ -864,7 +915,8 @@ func (d *Device) RandomU32() uint32 {
 	return v
 }
 
-// HandleInterrupt must be called by main code on DIO state change.
+// HandleInterrupt reads and clears the IRQ status and sends the matching radio events.
+// It uses SPI, so call it from main code and not from an interrupt handler.
 func (d *Device) HandleInterrupt() {
 	st := d.GetIrqStatus()
 	d.ClearIrqStatus(SX126X_IRQ_ALL)

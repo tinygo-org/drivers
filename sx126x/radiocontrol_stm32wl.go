@@ -96,14 +96,25 @@ func init() {
 
 func (rc *STM32RadioControl) SetupInterrupts(handler func()) error {
 	irqHandler = handler
-	intr := interrupt.New(stm32.IRQ_Radio_IRQ_Busy, handleInterrupt)
-	intr.Enable()
+	radioIntr = interrupt.New(stm32.IRQ_Radio_IRQ_Busy, handleInterrupt)
+	radioIntr.Enable()
 
 	return nil
 }
 
-var irqHandler func()
+// EnableInterrupt enables the radio interrupt again after the IRQ status is cleared.
+func (rc *STM32RadioControl) EnableInterrupt() {
+	radioIntr.Enable()
+}
 
+var (
+	irqHandler func()
+	radioIntr  interrupt.Interrupt
+)
+
+// The radio IRQ stays active until the IRQ status is cleared, so it is
+// disabled here and enabled again by EnableInterrupt.
 func handleInterrupt(interrupt.Interrupt) {
+	radioIntr.Disable()
 	irqHandler()
 }
