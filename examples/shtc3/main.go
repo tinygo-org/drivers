@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -18,13 +17,26 @@ func main() {
 		sensor.WakeUp()
 
 		temp, humidity, _ := sensor.ReadTemperatureHumidity()
-		t := fmt.Sprintf("%.2f", float32(temp)/1000)
-		h := fmt.Sprintf("%.2f", float32(humidity)/100)
-		println("Temperature:", t, "°C")
-		println("Humidity", h, "%")
+		printHundredths("Temperature: ", temp/10, " °C")
+		printHundredths("Humidity: ", int32(humidity), " %")
 
 		sensor.Sleep()
 
 		time.Sleep(2 * time.Second)
 	}
+}
+
+// printHundredths prints a line with v/100 using two decimals.
+func printHundredths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%100 < 10 {
+		pad = "0"
+	}
+	print(label, sign, v/100, ".", pad, v%100, unit)
+	println()
 }

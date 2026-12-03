@@ -1,10 +1,7 @@
 package console_example
 
 import (
-	"fmt"
-	"io"
 	"machine"
-	"os"
 	"strconv"
 	"strings"
 
@@ -57,7 +54,9 @@ func RunFor(device *flash.Device) {
 		if console.Buffered() > 0 {
 			data, _ := console.ReadByte()
 			if debug {
-				fmt.Printf("\rdata: %x\r\n\r", data)
+				print("\rdata: ")
+				printHex(uint32(data), 2)
+				print("\r\n\r")
 				prompt()
 				console.Write(input[:i])
 			}
@@ -126,35 +125,24 @@ func lsblk(argv []string) {
 	status1, _ := dev.ReadStatus()
 	status2, _ := dev.ReadStatus2()
 	serialNumber1, _ := dev.ReadSerialNumber()
-	fmt.Printf(
-		"\n-------------------------------------\r\n"+
-			" Device Information:  \r\n"+
-			"-------------------------------------\r\n"+
-			" JEDEC ID: %v\r\n"+
-			" Serial:   %v\r\n"+
-			" Status 1: %02x\r\n"+
-			" Status 2: %02x\r\n"+
-			" \r\n"+
-			" Max clock speed (MHz): %d\r\n"+
-			" Has Sector Protection: %t\r\n"+
-			" Supports Fast Reads:   %t\r\n"+
-			" Supports QSPI Reads:   %t\r\n"+
-			" Supports QSPI Write:   %t\r\n"+
-			" Write Status Split:    %t\r\n"+
-			" Single Status Byte:    %t\r\n"+
-			"-------------------------------------\r\n\r\n",
-		attrs.JedecID,
-		serialNumber1,
-		status1,
-		status2,
-		attrs.MaxClockSpeedMHz,
-		attrs.HasSectorProtection,
-		attrs.SupportsFastRead,
-		attrs.SupportsQSPI,
-		attrs.SupportsQSPIWrites,
-		attrs.WriteStatusSplit,
-		attrs.SingleStatusByte,
-	)
+	print("\n-------------------------------------\r\n",
+		" Device Information:  \r\n",
+		"-------------------------------------\r\n",
+		" JEDEC ID: ")
+	printHex(attrs.JedecID.Uint32(), 6)
+	print("\r\n Serial:   ", uint64(serialNumber1), "\r\n Status 1: ")
+	printHex(uint32(status1), 2)
+	print("\r\n Status 2: ")
+	printHex(uint32(status2), 2)
+	print("\r\n \r\n",
+		" Max clock speed (MHz): ", attrs.MaxClockSpeedMHz, "\r\n",
+		" Has Sector Protection: ", attrs.HasSectorProtection, "\r\n",
+		" Supports Fast Reads:   ", attrs.SupportsFastRead, "\r\n",
+		" Supports QSPI Reads:   ", attrs.SupportsQSPI, "\r\n",
+		" Supports QSPI Write:   ", attrs.SupportsQSPIWrites, "\r\n",
+		" Write Status Split:    ", attrs.WriteStatusSplit, "\r\n",
+		" Single Status Byte:    ", attrs.SingleStatusByte, "\r\n",
+		"-------------------------------------\r\n\r\n")
 }
 
 func erase(argv []string) {
@@ -212,7 +200,7 @@ func xxd(argv []string) {
 			return
 		}
 		if size > storageBufLen || size < 1 {
-			fmt.Printf("Size of hexdump must be greater than 0 and less than %d\r\n", storageBufLen)
+			println("Size of hexdump must be greater than 0 and less than", storageBufLen)
 			return
 		}
 		fallthrough
@@ -230,10 +218,10 @@ func xxd(argv []string) {
 	}
 	buf := store[0:size]
 	dev.ReadAt(buf, int64(addr))
-	xxdfprint(os.Stdout, uint32(addr), buf)
+	xxdprint(uint32(addr), buf)
 }
 
-func xxdfprint(w io.Writer, offset uint32, b []byte) {
+func xxdprint(offset uint32, b []byte) {
 	var l int
 	var buf16 = make([]byte, 16)
 	for i, c := 0, len(b); i < c; i += 16 {
@@ -241,7 +229,13 @@ func xxdfprint(w io.Writer, offset uint32, b []byte) {
 		if l >= c {
 			l = c
 		}
-		fmt.Fprintf(w, "%08x: % x    ", offset+uint32(i), b[i:l])
+		printHex(offset+uint32(i), 8)
+		print(":")
+		for _, v := range b[i:l] {
+			print(" ")
+			printHex(uint32(v), 2)
+		}
+		print("    ")
 		for j, n := 0, l-i; j < 16; j++ {
 			if j >= n || !strconv.IsPrint(rune(b[i+j])) {
 				buf16[j] = '.'
@@ -256,4 +250,13 @@ func xxdfprint(w io.Writer, offset uint32, b []byte) {
 
 func prompt() {
 	print("==> ")
+}
+
+// printHex prints the lowest digits of v in uppercase hexadecimal.
+func printHex(v uint32, digits int) {
+	const hex = "0123456789ABCDEF"
+	for i := digits - 1; i >= 0; i-- {
+		n := v >> (4 * i) & 0xF
+		print(hex[n : n+1])
+	}
 }

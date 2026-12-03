@@ -2,7 +2,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -67,16 +66,20 @@ func main() {
 // Arduino IDE's Serial Plotter
 func printPlotter(ax, ay, az, gx, gy, gz, mx, my, mz, t int32) {
 	if SHOW_ACCELERATION {
-		fmt.Printf("AX:%f, AY:%f, AZ:%f,", axis(ax), axis(ay), axis(az))
+		printThousandths("AX:", axis(ax), ", ")
+		printThousandths("AY:", axis(ay), ", ")
+		printThousandths("AZ:", axis(az), ",")
 	}
 	if SHOW_ROTATION {
-		fmt.Printf("GX:%f, GY:%f, GZ:%f,", axis(gx), axis(gy), axis(gz))
+		printThousandths("GX:", axis(gx), ", ")
+		printThousandths("GY:", axis(gy), ", ")
+		printThousandths("GZ:", axis(gz), ",")
 	}
 	if SHOW_MAGNETIC_FIELD {
-		fmt.Printf("MX:%d, MY:%d, MZ:%d,", mx, my, mz)
+		print("MX:", mx, ", MY:", my, ", MZ:", mz, ",")
 	}
 	if SHOW_TEMPERATURE {
-		fmt.Printf("T:%f", float32(t)/1000)
+		printThousandths("T:", t, "")
 	}
 	println()
 }
@@ -84,20 +87,45 @@ func printPlotter(ax, ay, az, gx, gy, gz, mx, my, mz, t int32) {
 // Any Serial Monitor
 func printMonitor(ax, ay, az, gx, gy, gz, mx, my, mz, t int32) {
 	if SHOW_ACCELERATION {
-		fmt.Printf("Acceleration (g): %f, %f, %f\r\n", axis(ax), axis(ay), axis(az))
+		printThousandths("Acceleration (g): ", axis(ax), ", ")
+		printThousandths("", axis(ay), ", ")
+		printThousandths("", axis(az), "")
+		println()
 	}
 	if SHOW_ROTATION {
-		fmt.Printf("Rotation (dps): %f, %f, %f\r\n", axis(gx), axis(gy), axis(gz))
+		printThousandths("Rotation (dps): ", axis(gx), ", ")
+		printThousandths("", axis(gy), ", ")
+		printThousandths("", axis(gz), "")
+		println()
 	}
 	if SHOW_MAGNETIC_FIELD {
-		fmt.Printf("Magnetic field (nT): %d, %d, %d\r\n", mx, my, mz)
+		print("Magnetic field (nT): ", mx, ", ", my, ", ", mz)
+		println()
 	}
 	if SHOW_TEMPERATURE {
-		fmt.Printf("Temperature C: %f\r\n", float32(t)/1000)
+		printThousandths("Temperature C: ", t, "")
+		println()
 	}
 	println()
 }
 
-func axis(raw int32) float32 {
-	return float32(raw) / 1000000
+// axis converts a raw micro unit value to milli units.
+func axis(raw int32) int32 {
+	return raw / 1000
+}
+
+// printThousandths prints label, v/1000 with three decimals and unit, without ending the line.
+func printThousandths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%1000 < 10 {
+		pad = "00"
+	} else if v%1000 < 100 {
+		pad = "0"
+	}
+	print(label, sign, v/1000, ".", pad, v%1000, unit)
 }

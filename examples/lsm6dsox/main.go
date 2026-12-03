@@ -2,7 +2,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -19,7 +18,7 @@ const (
 	GYRO_CALIBRATION = true
 )
 
-var cal = [...]float32{0, 0, 0}
+var cal = [...]int32{0, 0, 0}
 
 func main() {
 
@@ -71,26 +70,27 @@ func main() {
 func calibrateGyro(device *lsm6dsox.Device) {
 	for i := 0; i < 100; i++ {
 		gx, gy, gz, _ := device.ReadRotation()
-		cal[0] += float32(gx) / 1000000
-		cal[1] += float32(gy) / 1000000
-		cal[2] += float32(gz) / 1000000
+		cal[0] += gx / 100
+		cal[1] += gy / 100
+		cal[2] += gz / 100
 		time.Sleep(time.Millisecond * 10)
 	}
-	cal[0] /= 100
-	cal[1] /= 100
-	cal[2] /= 100
 }
 
 // Arduino IDE's Serial Plotter
 func printPlotter(ax, ay, az, gx, gy, gz, t int32) {
 	if SHOW_ACCELERATION {
-		fmt.Printf("AX:%f, AY:%f, AZ:%f,", axis(ax, 0), axis(ay, 0), axis(az, 0))
+		printThousandths("AX:", axis(ax, 0), ", ")
+		printThousandths("AY:", axis(ay, 0), ", ")
+		printThousandths("AZ:", axis(az, 0), ",")
 	}
 	if SHOW_ROTATION {
-		fmt.Printf("GX:%f, GY:%f, GZ:%f,", axis(gx, cal[0]), axis(gy, cal[1]), axis(gz, cal[2]))
+		printThousandths("GX:", axis(gx, cal[0]), ", ")
+		printThousandths("GY:", axis(gy, cal[1]), ", ")
+		printThousandths("GZ:", axis(gz, cal[2]), ",")
 	}
 	if SHOW_TEMPERATURE {
-		fmt.Printf("T:%f", float32(t)/1000)
+		printThousandths("T:", t, "")
 	}
 	println()
 }
@@ -98,17 +98,41 @@ func printPlotter(ax, ay, az, gx, gy, gz, t int32) {
 // Any Serial Monitor
 func printMonitor(ax, ay, az, gx, gy, gz, t int32) {
 	if SHOW_ACCELERATION {
-		fmt.Printf("Acceleration: %f, %f, %f\r\n", axis(ax, 0), axis(ay, 0), axis(az, 0))
+		printThousandths("Acceleration: ", axis(ax, 0), ", ")
+		printThousandths("", axis(ay, 0), ", ")
+		printThousandths("", axis(az, 0), "")
+		println()
 	}
 	if SHOW_ROTATION {
-		fmt.Printf("Rotation: %f, %f, %f\r\n", axis(gx, cal[0]), axis(gy, cal[1]), axis(gz, cal[2]))
+		printThousandths("Rotation: ", axis(gx, cal[0]), ", ")
+		printThousandths("", axis(gy, cal[1]), ", ")
+		printThousandths("", axis(gz, cal[2]), "")
+		println()
 	}
 	if SHOW_TEMPERATURE {
-		fmt.Printf("Temperature C: %f\r\n", float32(t)/1000)
+		printThousandths("Temperature C: ", t, "")
+		println()
 	}
 	println()
 }
 
-func axis(raw int32, cal float32) float32 {
-	return float32(raw)/1000000 - cal
+// axis converts a raw micro unit value to milli units.
+func axis(raw, cal int32) int32 {
+	return (raw - cal) / 1000
+}
+
+// printThousandths prints label, v/1000 with three decimals and unit, without ending the line.
+func printThousandths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%1000 < 10 {
+		pad = "00"
+	} else if v%1000 < 100 {
+		pad = "0"
+	}
+	print(label, sign, v/1000, ".", pad, v%1000, unit)
 }

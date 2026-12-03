@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -29,11 +28,11 @@ func main() {
 		for {
 			t, _ := rtc.ReadTime()
 			if prev != t.Second() {
-				fmt.Printf("%s\r\n", t.String())
+				println(t.String())
 				prev = t.Second()
 
 				if rtc.AlarmTriggered() {
-					fmt.Printf("alarm triggered\r\n")
+					println("alarm triggered")
 					rtc.ClearAlarm()
 				}
 

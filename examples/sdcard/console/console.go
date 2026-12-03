@@ -1,10 +1,7 @@
 package main
 
 import (
-	"fmt"
-	"io"
 	"machine"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -97,7 +94,9 @@ func RunFor(device *sdcard.Device) {
 		if console.Buffered() > 0 {
 			data, _ := console.ReadByte()
 			if debug {
-				fmt.Printf("\rdata: %x, his.idx: %d\r\n\r", data, his.idx)
+				print("\rdata: ")
+				printHex(uint32(data), 2)
+				print(", his.idx: ", his.idx, "\r\n\r")
 				prompt()
 				console.Write(input[:i])
 			}
@@ -190,12 +189,12 @@ func runCommand(line string) {
 func noop(argv []string) {}
 
 func help(argv []string) {
-	fmt.Printf("help\r\n")
-	fmt.Printf("dbg\r\n")
-	fmt.Printf("erase\r\n")
-	fmt.Printf("lsblk\r\n")
-	fmt.Printf("write <hex offset> <bytes>\r\n")
-	fmt.Printf("xxd <start address> <length>\r\n")
+	println("help")
+	println("dbg")
+	println("erase")
+	println("lsblk")
+	println("write <hex offset> <bytes>")
+	println("xxd <start address> <length>")
 }
 
 func dbg(argv []string) {
@@ -212,66 +211,48 @@ func lsblk(argv []string) {
 	csd := dev.CSD
 	sectors, err := csd.Sectors()
 	if err != nil {
-		fmt.Printf("%s\r\n", err.Error())
+		println(err.Error())
 		return
 	}
 	cid := dev.CID
 
-	fmt.Printf(
-		"\r\n-------------------------------------\r\n"+
-			" Device Information:  \r\n"+
-			"-------------------------------------\r\n"+
-			" JEDEC ID: %v\r\n"+
-			" Serial:   %v\r\n"+
-			" Status 1: %02x\r\n"+
-			" Status 2: %02x\r\n"+
-			" \r\n"+
-			" Max clock speed (MHz): %d\r\n"+
-			" Has Sector Protection: %t\r\n"+
-			" Supports Fast Reads:   %t\r\n"+
-			" Supports QSPI Reads:   %t\r\n"+
-			" Supports QSPI Write:   %t\r\n"+
-			" Write Status Split:    %t\r\n"+
-			" Single Status Byte:    %t\r\n"+
-			"-Sectors:               %d\r\n"+
-			"-Bytes (Sectors * 512)  %d\r\n"+
-			"-ManufacturerID         %02X\r\n"+
-			"-OEMApplicationID       %04X\r\n"+
-			"-ProductName            %s\r\n"+
-			"-ProductVersion         %s\r\n"+
-			"-ProductSerialNumber    %08X\r\n"+
-			"-ManufacturingYear      %02X\r\n"+
-			"-ManufacturingMonth     %02X\r\n"+
-			"-Always1                %d\r\n"+
-			"-CRC                    %02X\r\n"+
-			"-------------------------------------\r\n\r\n",
-		"attrs.JedecID",         // attrs.JedecID,
-		cid.ProductSerialNumber, // serialNumber1,
-		0,                       // status1,
-		0,                       // status2,
-		csd.TRAN_SPEED,          // attrs.MaxClockSpeedMHz,
-		false,                   // attrs.HasSectorProtection,
-		false,                   // attrs.SupportsFastRead,
-		false,                   // attrs.SupportsQSPI,
-		false,                   // attrs.SupportsQSPIWrites,
-		false,                   // attrs.WriteStatusSplit,
-		false,                   // attrs.SingleStatusByte,
-		sectors,
-		csd.Size(),
-		cid.ManufacturerID,
-		cid.OEMApplicationID,
-		cid.ProductName,
-		cid.ProductVersion,
-		cid.ProductSerialNumber,
-		cid.ManufacturingYear,
-		cid.ManufacturingMonth,
-		cid.Always1,
-		cid.CRC,
-	)
+	print("\r\n-------------------------------------\r\n",
+		" Device Information:  \r\n",
+		"-------------------------------------\r\n",
+		" JEDEC ID: attrs.JedecID\r\n",
+		" Serial:   ", cid.ProductSerialNumber, "\r\n",
+		" Status 1: 00\r\n",
+		" Status 2: 00\r\n",
+		" \r\n",
+		" Max clock speed (MHz): ", csd.TRAN_SPEED, "\r\n",
+		" Has Sector Protection: false\r\n",
+		" Supports Fast Reads:   false\r\n",
+		" Supports QSPI Reads:   false\r\n",
+		" Supports QSPI Write:   false\r\n",
+		" Write Status Split:    false\r\n",
+		" Single Status Byte:    false\r\n",
+		"-Sectors:               ", sectors, "\r\n",
+		"-Bytes (Sectors * 512)  ", csd.Size(), "\r\n",
+		"-ManufacturerID         ")
+	printHex(uint32(cid.ManufacturerID), 2)
+	print("\r\n-OEMApplicationID       ")
+	printHex(uint32(cid.OEMApplicationID), 4)
+	print("\r\n-ProductName            ", cid.ProductName, "\r\n",
+		"-ProductVersion         ", cid.ProductVersion, "\r\n",
+		"-ProductSerialNumber    ")
+	printHex(cid.ProductSerialNumber, 8)
+	print("\r\n-ManufacturingYear      ")
+	printHex(uint32(cid.ManufacturingYear), 2)
+	print("\r\n-ManufacturingMonth     ")
+	printHex(uint32(cid.ManufacturingMonth), 2)
+	print("\r\n-Always1                ", cid.Always1, "\r\n",
+		"-CRC                    ")
+	printHex(uint32(cid.CRC), 2)
+	print("\r\n-------------------------------------\r\n\r\n")
 }
 
 func erase(argv []string) {
-	fmt.Printf("erase - not impl\r\n")
+	println("erase - not impl")
 }
 
 var writeBuf [256]byte
@@ -313,7 +294,7 @@ func xxd(argv []string) {
 			return
 		}
 		if size > storageBufLen || size < 1 {
-			fmt.Printf("Size of hexdump must be greater than 0 and less than %d\r\n", storageBufLen)
+			println("Size of hexdump must be greater than 0 and less than", storageBufLen)
 			return
 		}
 		fallthrough
@@ -332,12 +313,12 @@ func xxd(argv []string) {
 	buf := store[0:size]
 	_, err = dev.ReadAt(buf, int64(addr))
 	if err != nil {
-		fmt.Printf("xxd err : %s\r\n", err.Error())
+		println("xxd err :", err.Error())
 	}
-	xxdfprint(os.Stdout, uint32(addr), buf)
+	xxdprint(uint32(addr), buf)
 }
 
-func xxdfprint(w io.Writer, offset uint32, b []byte) {
+func xxdprint(offset uint32, b []byte) {
 	var l int
 	var buf16 = make([]byte, 16)
 	for i, c := 0, len(b); i < c; i += 16 {
@@ -345,7 +326,13 @@ func xxdfprint(w io.Writer, offset uint32, b []byte) {
 		if l >= c {
 			l = c
 		}
-		fmt.Fprintf(w, "%08x: % x    ", offset+uint32(i), b[i:l])
+		printHex(offset+uint32(i), 8)
+		print(":")
+		for _, v := range b[i:l] {
+			print(" ")
+			printHex(uint32(v), 2)
+		}
+		print("    ")
 		for j, n := 0, l-i; j < 16; j++ {
 			if j >= n || !strconv.IsPrint(rune(b[i+j])) || b[i+j] >= 0x80 {
 				buf16[j] = '.'
@@ -360,4 +347,13 @@ func xxdfprint(w io.Writer, offset uint32, b []byte) {
 
 func prompt() {
 	print("==> ")
+}
+
+// printHex prints the lowest digits of v in uppercase hexadecimal.
+func printHex(v uint32, digits int) {
+	const hex = "0123456789ABCDEF"
+	for i := digits - 1; i >= 0; i-- {
+		n := v >> (4 * i) & 0xF
+		print(hex[n : n+1])
+	}
 }

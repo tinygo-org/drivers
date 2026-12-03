@@ -1,9 +1,9 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
+
 	"tinygo.org/x/drivers/bmp280"
 )
 
@@ -25,20 +25,33 @@ func main() {
 	sensor.PrintCali()
 
 	for {
-		t, err := sensor.ReadTemperature()
-		if err != nil {
+		if t, err := sensor.ReadTemperature(); err != nil {
 			println("Error reading temperature")
+		} else {
+			printHundredths("Temperature: ", t/10, " °C")
 		}
-		// Temperature in degrees Celsius
-		fmt.Printf("Temperature: %.2f °C\n", float32(t)/1000)
 
-		p, err := sensor.ReadPressure()
-		if err != nil {
+		if p, err := sensor.ReadPressure(); err != nil {
 			println("Error reading pressure")
+		} else {
+			printHundredths("Pressure: ", p/1000, " hPa")
 		}
-		// Pressure in hectoPascal
-		fmt.Printf("Pressure: %.2f hPa\n", float32(p)/100000)
 
 		time.Sleep(5 * time.Second)
 	}
+}
+
+// printHundredths prints a line with v/100 using two decimals.
+func printHundredths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%100 < 10 {
+		pad = "0"
+	}
+	print(label, sign, v/100, ".", pad, v%100, unit)
+	println()
 }
