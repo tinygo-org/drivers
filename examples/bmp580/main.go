@@ -2,7 +2,6 @@ package main
 
 import (
 	"machine"
-	"strconv"
 	"time"
 
 	"tinygo.org/x/drivers"
@@ -31,9 +30,24 @@ func main() {
 		if err := sensor.Update(drivers.Temperature | drivers.Pressure); err != nil {
 			println("update error:", err.Error())
 		} else {
-			println("Temperature:", strconv.FormatFloat(float64(sensor.Temperature())/1000, 'f', 2, 64), "°C")
-			println("Pressure:   ", strconv.FormatFloat(float64(sensor.Pressure())/100_000, 'f', 2, 64), "hPa")
+			printHundredths("Temperature: ", sensor.Temperature()/10, " °C")
+			printHundredths("Pressure:    ", sensor.Pressure()/1000, " hPa")
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// printHundredths prints a line with v/100 using two decimals.
+func printHundredths(label string, v int32, unit string) {
+	sign := ""
+	if v < 0 {
+		sign = "-"
+		v = -v
+	}
+	pad := ""
+	if v%100 < 10 {
+		pad = "0"
+	}
+	print(label, sign, v/100, ".", pad, v%100, unit)
+	println()
 }
