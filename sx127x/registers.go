@@ -57,11 +57,12 @@ const (
 	SX127X_IRQ_LORA_CDDETD_MASK = uint8(0x01)
 
 	// DIO function mappings                D0D1D2D3
-	SX127X_MAP_DIO0_LORA_RXDONE = uint8(0x00) // 00------
-	SX127X_MAP_DIO0_LORA_TXDONE = uint8(0x40) // 01------
-	SX127X_MAP_DIO1_LORA_RXTOUT = uint8(0x00) // --00----
-	SX127X_MAP_DIO1_LORA_NOP    = uint8(0x30) // --11----
-	SX127X_MAP_DIO2_LORA_NOP    = uint8(0xC0) // ----11--
+	SX127X_MAP_DIO0_LORA_RXDONE  = uint8(0x00) // 00------
+	SX127X_MAP_DIO0_LORA_TXDONE  = uint8(0x40) // 01------
+	SX127X_MAP_DIO0_LORA_CADDONE = uint8(0x80) // 10------
+	SX127X_MAP_DIO1_LORA_RXTOUT  = uint8(0x00) // --00----
+	SX127X_MAP_DIO1_LORA_NOP     = uint8(0x30) // --11----
+	SX127X_MAP_DIO2_LORA_NOP     = uint8(0x0C) // ----11--
 
 	SX127X_PAYLOAD_LENGTH = uint8(0x40)
 
