@@ -3,19 +3,24 @@
 package sx126x
 
 import (
-	"machine"
-
 	"time"
+
+	"tinygo.org/x/drivers/internal/legacy"
+	"tinygo.org/x/drivers/internal/pin"
 )
 
 // RadioControl for boards that are connected using normal pins.
 type RadioControl struct {
-	nssPin, busyPin, dio1Pin   machine.Pin
-	rxPin, txLowPin, txHighPin machine.Pin
+	nssPin                     pin.Output
+	busyPin                    pin.Input
+	dio1Pin                    pin.InterruptFunc
+	rxPin, txLowPin, txHighPin pin.Output
 }
 
-func NewRadioControl(nssPin, busyPin, dio1Pin,
-	rxPin, txLowPin, txHighPin machine.Pin) *RadioControl {
+// NewRadioControl returns a RadioControl using the given pins.
+// dio1Pin must call its callback on the rising edge of DIO1.
+func NewRadioControl(nssPin pin.Output, busyPin pin.Input, dio1Pin pin.InterruptFunc,
+	rxPin, txLowPin, txHighPin pin.Output) *RadioControl {
 	return &RadioControl{
 		nssPin:    nssPin,
 		busyPin:   busyPin,
@@ -47,32 +52,21 @@ func (rc *RadioControl) WaitWhileBusy() error {
 
 // Init() configures whatever needed for sx126x radio control
 func (rc *RadioControl) Init() error {
-	rc.nssPin.Configure(machine.PinConfig{Mode: machine.PinOutput})
-	rc.busyPin.Configure(machine.PinConfig{Mode: machine.PinInputPulldown})
+	legacy.ConfigurePinOut(rc.nssPin)
+	legacy.ConfigurePinInputPulldown(rc.busyPin)
 	return nil
 }
 
-// add interrupt handler for Radio IRQs for pins
+// SetupInterrupts calls handler on DIO1 interrupts.
 func (rc *RadioControl) SetupInterrupts(handler func()) error {
-	irqHandler = handler
-
-	rc.dio1Pin.Configure(machine.PinConfig{Mode: machine.PinInputPulldown})
-	if err := rc.dio1Pin.SetInterrupt(machine.PinRising, handleInterrupt); err != nil {
-		return errRadioNotFound
+	if rc.dio1Pin == nil {
+		return nil
 	}
-
-	return nil
-}
-
-var irqHandler func()
-
-func handleInterrupt(machine.Pin) {
-	irqHandler()
+	return rc.dio1Pin(handler)
 }
 
 func (rc *RadioControl) SetRfSwitchMode(mode int) error {
 	switch mode {
-
 	case RFSWITCH_RX:
 		rc.rxPin.Set(true)
 		rc.txLowPin.Set(false)
@@ -86,6 +80,5 @@ func (rc *RadioControl) SetRfSwitchMode(mode int) error {
 		rc.txLowPin.Set(false)
 		rc.txHighPin.Set(true)
 	}
-
 	return nil
 }

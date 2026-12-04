@@ -13,6 +13,30 @@ type STM32RadioControl struct {
 	irqHandler func()
 }
 
+// RadioControl for the STM32WL internal radio.
+type RadioControl struct {
+	STM32RadioControl
+	rfSwitch RFSwitch
+}
+
+// NewRadioControl returns a RadioControl that uses rfSwitch for the board RF switch.
+func NewRadioControl(rfSwitch RFSwitch) *RadioControl {
+	return &RadioControl{rfSwitch: rfSwitch}
+}
+
+// Init is a no-op since the radio is set up in init.
+func (rc *RadioControl) Init() error {
+	return nil
+}
+
+// SetRfSwitchMode sets the board RF switch.
+func (rc *RadioControl) SetRfSwitchMode(mode int) error {
+	if rc.rfSwitch == nil {
+		return nil
+	}
+	return rc.rfSwitch(mode)
+}
+
 // SetNss sets the NSS line aka chip select for SPI.
 func (rc *STM32RadioControl) SetNss(state bool) error {
 	if state {
@@ -72,14 +96,25 @@ func init() {
 
 func (rc *STM32RadioControl) SetupInterrupts(handler func()) error {
 	irqHandler = handler
-	intr := interrupt.New(stm32.IRQ_Radio_IRQ_Busy, handleInterrupt)
-	intr.Enable()
+	radioIntr = interrupt.New(stm32.IRQ_Radio_IRQ_Busy, handleInterrupt)
+	radioIntr.Enable()
 
 	return nil
 }
 
-var irqHandler func()
+// EnableInterrupt enables the radio interrupt again after the IRQ status is cleared.
+func (rc *STM32RadioControl) EnableInterrupt() {
+	radioIntr.Enable()
+}
 
+var (
+	irqHandler func()
+	radioIntr  interrupt.Interrupt
+)
+
+// The radio IRQ stays active until the IRQ status is cleared, so it is
+// disabled here and enabled again by EnableInterrupt.
 func handleInterrupt(interrupt.Interrupt) {
+	radioIntr.Disable()
 	irqHandler()
 }

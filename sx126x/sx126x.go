@@ -7,18 +7,18 @@ import (
 	"errors"
 	"time"
 
-	"machine"
-
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/internal/pin"
 	"tinygo.org/x/drivers/lora"
 )
 
 var (
-	errWaitWhileBusyTimeout   = errors.New("WaitWhileBusy Timeout")
-	errLowPowerTxNotSupported = errors.New("RFSWITCH_TX_LP not supported")
-	errRadioNotFound          = errors.New("LoRa radio not found")
-	errUnexpectedRxRadioEvent = errors.New("Unexpected Radio Event during RX")
-	errUnexpectedTxRadioEvent = errors.New("Unexpected Radio Event during TX")
+	errWaitWhileBusyTimeout    = errors.New("WaitWhileBusy Timeout")
+	errLowPowerTxNotSupported  = errors.New("RFSWITCH_TX_LP not supported")
+	errUnexpectedRxRadioEvent  = errors.New("Unexpected Radio Event during RX")
+	errUnexpectedTxRadioEvent  = errors.New("Unexpected Radio Event during TX")
+	errPacketTooLong           = errors.New("packet longer than 255 bytes")
+	errUnexpectedCadRadioEvent = errors.New("Unexpected Radio Event during CAD")
 )
 
 const (
@@ -42,25 +42,30 @@ const (
 // Device wraps an SPI connection to a SX126x device.
 type Device struct {
 	spi            drivers.SPI          // SPI bus for module communication
-	rstPin         machine.Pin          // GPIO for reset pin
+	rstPin         pin.OutputFunc       // GPIO for reset pin
 	radioEventChan chan lora.RadioEvent // Channel for Receiving events
+	irqPending     chan struct{}        // set by the DIO1 or radio interrupt
 	loraConf       lora.Config          // Current Lora configuration
 	controller     RadioController      // to manage interactions with the radio
 	deepSleep      bool                 // Internal Sleep state
 	deviceType     int                  // sx1261,sx1262,sx1268 (defaults sx1261)
-	spiTxBuf       []byte               // global Tx buffer to avoid heap allocations in interrupt
-	spiRxBuf       []byte               // global Rx buffer to avoid heap allocations in interrupt
-
+	spiTxBuf       []byte               // slice of txBuf
+	spiRxBuf       []byte               // slice of rxBuf
+	txBuf          [SPI_BUFFER_SIZE + 2]byte
+	rxBuf          [SPI_BUFFER_SIZE]byte
+	pktBuf         [SX126X_MAX_PACKET_LENGTH]byte
 }
 
 // New creates a new SX126x connection.
 func New(spi drivers.SPI) *Device {
-	return &Device{
+	d := &Device{
 		spi:            spi,
 		radioEventChan: make(chan lora.RadioEvent, RADIOEVENTCHAN_SIZE),
-		spiTxBuf:       make([]byte, SPI_BUFFER_SIZE),
-		spiRxBuf:       make([]byte, SPI_BUFFER_SIZE),
+		irqPending:     make(chan struct{}, 1),
 	}
+	d.spiTxBuf = d.txBuf[:0]
+	d.spiRxBuf = d.rxBuf[:0]
+	return d
 }
 
 const (
@@ -98,16 +103,72 @@ func (d *Device) SetRadioController(rc RadioController) error {
 	if err := d.controller.Init(); err != nil {
 		return err
 	}
-	d.controller.SetupInterrupts(d.HandleInterrupt)
+	return d.controller.SetupInterrupts(d.signalInterrupt)
+}
 
-	return nil
+// signalInterrupt runs in interrupt context, so it must not use SPI.
+func (d *Device) signalInterrupt() {
+	select {
+	case d.irqPending <- struct{}{}:
+	default:
+	}
+}
+
+// interruptEnabler is implemented by controllers that disable their interrupt
+// until the IRQ flags are cleared.
+type interruptEnabler interface {
+	EnableInterrupt()
+}
+
+func (d *Device) handlePending() {
+	d.HandleInterrupt()
+	if e, ok := d.controller.(interruptEnabler); ok {
+		e.EnableInterrupt()
+	}
+}
+
+// waitEvent handles pending interrupts in main code until a radio event arrives.
+func (d *Device) waitEvent() lora.RadioEvent {
+	for {
+		select {
+		case <-d.irqPending:
+			d.handlePending()
+		case msg := <-d.radioEventChan:
+			return msg
+		}
+	}
+}
+
+// PollEvent handles a pending interrupt and returns a radio event if there is one.
+// Use it to wait for events after SetRx, SetRxDutyCycle or SetCad.
+func (d *Device) PollEvent() (lora.RadioEvent, bool) {
+	select {
+	case <-d.irqPending:
+		d.handlePending()
+	default:
+	}
+	select {
+	case msg := <-d.radioEventChan:
+		return msg, true
+	default:
+		return lora.RadioEvent{}, false
+	}
 }
 
 // --------------------------------------------------
 // Operational modes functions
 // --------------------------------------------------
 
+// SetResetPin sets the pin connected to NRESET.
+func (d *Device) SetResetPin(p pin.Output) {
+	d.rstPin = p.Set
+}
+
+// Reset resets the device using the reset pin. It does nothing if no reset pin is set.
 func (d *Device) Reset() {
+	if d.rstPin == nil {
+		return
+	}
 	d.rstPin.Low()
 	time.Sleep(100 * time.Millisecond)
 	d.rstPin.High()
@@ -129,17 +190,19 @@ func (d *Device) DetectDevice() bool {
 
 // SetSleep sets the device in SLEEP mode with the lowest current consumption possible.
 func (d *Device) SetSleep() {
-	d.ExecSetCommand(SX126X_CMD_SET_SLEEP, []uint8{SX126X_SLEEP_START_WARM | SX126X_SLEEP_RTC_OFF})
+	p := [1]uint8{SX126X_SLEEP_START_WARM | SX126X_SLEEP_RTC_OFF}
+	d.ExecSetCommand(SX126X_CMD_SET_SLEEP, p[:])
 }
 
 // SetStandby sets the device in a configuration mode which is at an intermediate level of consumption
 func (d *Device) SetStandby() {
-	d.ExecSetCommand(SX126X_CMD_SET_STANDBY, []uint8{SX126X_STANDBY_RC})
+	p := [1]uint8{SX126X_STANDBY_RC}
+	d.ExecSetCommand(SX126X_CMD_SET_STANDBY, p[:])
 }
 
 // SetFs sets the device in frequency synthesis mode where the PLL is locked to the carrier frequency.
 func (d *Device) SetFs() {
-	d.ExecSetCommand(SX126X_CMD_SET_FS, []uint8{})
+	d.ExecSetCommand(SX126X_CMD_SET_FS, nil)
 }
 
 // SetTxContinuousWave set device in test mode to generate a continuous wave (RF tone)
@@ -147,7 +210,7 @@ func (d *Device) SetTxContinuousWave() {
 	if d.controller != nil {
 		d.controller.SetRfSwitchMode(RFSWITCH_TX_HP)
 	}
-	d.ExecSetCommand(SX126X_CMD_SET_TX_CONTINUOUS_WAVE, []uint8{})
+	d.ExecSetCommand(SX126X_CMD_SET_TX_CONTINUOUS_WAVE, nil)
 }
 
 // SetTxContinuousPreamble set device in test mode to constantly modulate LoRa preamble symbols.
@@ -157,7 +220,7 @@ func (d *Device) SetTxContinuousPreamble() {
 	if d.controller != nil {
 		d.controller.SetRfSwitchMode(RFSWITCH_TX_HP)
 	}
-	d.ExecSetCommand(SX126X_CMD_SET_TX_INFINITE_PREAMBLE, []uint8{})
+	d.ExecSetCommand(SX126X_CMD_SET_TX_INFINITE_PREAMBLE, nil)
 }
 
 // SetTx() sets the device in TX mode
@@ -198,13 +261,13 @@ func (d *Device) StopTimerOnPreamble(enable bool) {
 
 // SetRegulatorMode sets the regulator more (depends on hardware implementation)
 func (d *Device) SetRegulatorMode(mode uint8) {
-	p := []uint8{mode}
+	p := [1]uint8{mode}
 	d.ExecSetCommand(SX126X_CMD_SET_REGULATOR_MODE, p[:])
 }
 
 // Calibrate starts the calibration of a block defined by calibParam
 func (d *Device) Calibrate(calibParam uint8) {
-	p := []uint8{calibParam}
+	p := [1]uint8{calibParam}
 	d.ExecSetCommand(SX126X_CMD_CALIBRATE, p[:])
 }
 
@@ -215,8 +278,8 @@ func (d *Device) CalibrateImage(freq uint32) {
 		calFreq[0] = 0xE1
 		calFreq[1] = 0xE9
 	} else if freq > 850000000 {
-		calFreq[0] = 0xD7
-		calFreq[1] = 0xD8
+		calFreq[0] = SX126X_CAL_IMG_863_MHZ_1
+		calFreq[1] = SX126X_CAL_IMG_863_MHZ_2
 	} else if freq > 770000000 {
 		calFreq[0] = 0xC1
 		calFreq[1] = 0xC5
@@ -243,7 +306,63 @@ func (d *Device) SetPaConfig(paDutyCycle, hpMax, deviceSel, paLut uint8) {
 
 // SetRxTxFallbackMode defines into which mode the chip goes after a successful transmission or after a packet reception.
 func (d *Device) SetRxTxFallbackMode(fallbackMode uint8) {
-	d.ExecSetCommand(SX126X_CMD_SET_RX_TX_FALLBACK_MODE, []uint8{fallbackMode})
+	p := [1]uint8{fallbackMode}
+	d.ExecSetCommand(SX126X_CMD_SET_RX_TX_FALLBACK_MODE, p[:])
+}
+
+// SetRxDutyCycle alternates between RX and sleep until a packet is detected.
+// Periods are in RTC steps of 15.625 us.
+func (d *Device) SetRxDutyCycle(rxPeriod, sleepPeriod uint32) {
+	p := [6]uint8{
+		uint8(rxPeriod >> 16), uint8(rxPeriod >> 8), uint8(rxPeriod),
+		uint8(sleepPeriod >> 16), uint8(sleepPeriod >> 8), uint8(sleepPeriod),
+	}
+	d.ExecSetCommand(SX126X_CMD_SET_RX_DUTY_CYCLE, p[:])
+}
+
+// SetCad starts channel activity detection with the parameters from SetCadParams.
+func (d *Device) SetCad() {
+	d.ExecSetCommand(SX126X_CMD_SET_CAD, nil)
+}
+
+// SetCadParams sets the channel activity detection parameters.
+// timeout is in RTC steps and only used with SX126X_CAD_GOTO_RX.
+func (d *Device) SetCadParams(symbolNum, detPeak, detMin, exitMode uint8, timeout uint32) {
+	p := [7]uint8{symbolNum, detPeak, detMin, exitMode, uint8(timeout >> 16), uint8(timeout >> 8), uint8(timeout)}
+	d.ExecSetCommand(SX126X_CMD_SET_CAD_PARAMS, p[:])
+}
+
+// SetDio2AsRfSwitchCtrl lets DIO2 drive the RF switch, high in TX and low otherwise.
+func (d *Device) SetDio2AsRfSwitchCtrl(enable bool) {
+	p := [1]uint8{SX126X_DIO2_AS_IRQ}
+	if enable {
+		p[0] = SX126X_DIO2_AS_RF_SWITCH
+	}
+	d.ExecSetCommand(SX126X_CMD_SET_DIO2_AS_RF_SWITCH_CTRL, p[:])
+}
+
+// SetDio3AsTcxoCtrl lets DIO3 power a TCXO with the given SX126X_DIO3_OUTPUT voltage.
+// delay is the TCXO startup time in RTC steps.
+func (d *Device) SetDio3AsTcxoCtrl(voltage uint8, delay uint32) {
+	p := [4]uint8{voltage, uint8(delay >> 16), uint8(delay >> 8), uint8(delay)}
+	d.ExecSetCommand(SX126X_CMD_SET_DIO3_AS_TCXO_CTRL, p[:])
+}
+
+// SetLoraSymbNumTimeout sets the number of symbols to wait for a valid LoRa packet.
+// Encoding and register write follow SX126xSetLoRaSymbNumTimeout in Semtech LoRaMac-node sx126x.c.
+func (d *Device) SetLoraSymbNumTimeout(symbNum uint8) {
+	mant := (min(symbNum, 248) + 1) >> 1
+	exp := uint8(0)
+	for mant > 31 {
+		mant = (mant + 3) >> 2
+		exp++
+	}
+	p := [1]uint8{mant << (2*exp + 1)}
+	d.ExecSetCommand(SX126X_CMD_SET_LORA_SYMB_NUM_TIMEOUT, p[:])
+	if symbNum != 0 {
+		r := [1]uint8{exp + mant<<3}
+		d.WriteRegister(SX126X_REG_LR_SYNCH_TIMEOUT, r[:])
+	}
 }
 
 // --------------------------------------------------
@@ -278,17 +397,38 @@ func (d *Device) WriteRegister(addr uint16, data []uint8) {
 	d.controller.WaitWhileBusy()
 }
 
-// WriteBuffer write data from current buffer position
+// WriteBuffer writes data to the data buffer starting at offset 0.
 func (d *Device) WriteBuffer(data []uint8) {
-	p := []uint8{0}
-	p = append(p, data...)
-	d.ExecSetCommand(SX126X_CMD_WRITE_BUFFER, p)
+	d.CheckDeviceReady()
+	d.deepSleep = false
+	d.controller.SetNss(false)
+	d.spiTxBuf = d.spiTxBuf[:0]
+	d.spiTxBuf = append(d.spiTxBuf, SX126X_CMD_WRITE_BUFFER, 0)
+	d.spiTxBuf = append(d.spiTxBuf, data...)
+	d.spi.Tx(d.spiTxBuf, nil)
+	d.controller.SetNss(true)
+	d.controller.WaitWhileBusy()
 }
 
 // ReadBuffer Reads size bytes from current buffer position
 func (d *Device) ReadBuffer(size uint8) []uint8 {
 	ret := d.ExecGetCommand(SX126X_CMD_READ_BUFFER, size)
 	return ret
+}
+
+// readBufferAt reads size bytes from the data buffer starting at offset.
+// Sends ReadBuffer opcode, offset and a NOP for the status byte (SX1261/2 DS 13.2.4).
+func (d *Device) readBufferAt(offset, size uint8) []uint8 {
+	d.CheckDeviceReady()
+	d.controller.SetNss(false)
+	d.spiTxBuf = d.spiTxBuf[:0]
+	d.spiTxBuf = append(d.spiTxBuf, SX126X_CMD_READ_BUFFER, offset, SX126X_CMD_NOP)
+	d.spi.Tx(d.spiTxBuf, nil)
+	d.spiRxBuf = d.spiRxBuf[:size]
+	d.spi.Tx(nil, d.spiRxBuf)
+	d.controller.SetNss(true)
+	d.controller.WaitWhileBusy()
+	return d.spiRxBuf
 }
 
 // --------------------------------------------------
@@ -350,8 +490,7 @@ func (d *Device) GetPacketType() (packetType uint8) {
 // GetDeviceErrors returns current Device Errors
 func (d *Device) GetDeviceErrors() uint16 {
 	r := d.ExecGetCommand(SX126X_CMD_GET_DEVICE_ERRORS, 2)
-	ret := uint16(r[0]<<8 + r[1])
-	return ret
+	return uint16(r[0])<<8 | uint16(r[1])
 }
 
 // ClearDeviceErrors clears device Errors
@@ -364,7 +503,26 @@ func (d *Device) ClearDeviceErrors() {
 // Lora: NbPktReceived, NbPktCrcError, NbPktHeaderErr
 func (d *Device) GetLoraStats() (nbPktReceived, nbPktCrcError, nbPktHeaderErr uint16) {
 	r := d.ExecGetCommand(SX126X_CMD_GET_STATS, 6)
-	return uint16(r[0]<<8 | r[1]), uint16(r[2]<<8 | r[3]), uint16(r[4]<<8 | r[5])
+	return uint16(r[0])<<8 | uint16(r[1]), uint16(r[2])<<8 | uint16(r[3]), uint16(r[4])<<8 | uint16(r[5])
+}
+
+// ResetStats resets the packet statistics.
+func (d *Device) ResetStats() {
+	var p [6]uint8
+	d.ExecSetCommand(SX126X_CMD_RESET_STATS, p[:])
+}
+
+// GetPacketStatus returns the RSSI and SNR of the last LoRa packet received.
+// rssiPkt and signalRssiPkt are in dBm, snrPkt is in dB.
+func (d *Device) GetPacketStatus() (rssiPkt int16, snrPkt int8, signalRssiPkt int16) {
+	r := d.ExecGetCommand(SX126X_CMD_GET_PACKET_STATUS, 3)
+	return -int16(r[0]) / 2, int8(r[1]) / 4, -int16(r[2]) / 2
+}
+
+// GetRssiInst returns the instantaneous RSSI in dBm while in RX mode.
+func (d *Device) GetRssiInst() int16 {
+	r := d.ExecGetCommand(SX126X_CMD_GET_RSSI_INST, 1)
+	return -int16(r[0]) / 2
 }
 
 // ---------------------------------------
@@ -440,7 +598,7 @@ func (d *Device) SetCurrentLimit(limit uint8) {
 		limit = 140
 	}
 	rawLimit := uint8(float32(limit) / 2.5)
-	p := []uint8{rawLimit}
+	p := [1]uint8{rawLimit}
 	d.WriteRegister(SX126X_REG_OCP_CONFIGURATION, p[:])
 }
 
@@ -570,7 +728,7 @@ func (d *Device) SetCrc(enable bool) {
 	if enable {
 		d.loraConf.Crc = lora.CRCOn
 	} else {
-		d.loraConf.Crc = lora.CRCOn
+		d.loraConf.Crc = lora.CRCOff
 	}
 }
 
@@ -628,6 +786,9 @@ func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 	if d.loraConf.Freq == 0 {
 		return lora.ErrUndefinedLoraConf
 	}
+	if len(pkt) > SX126X_MAX_PACKET_LENGTH {
+		return errPacketTooLong
+	}
 
 	if d.controller != nil {
 		err := d.controller.SetRfSwitchMode(RFSWITCH_TX_HP)
@@ -650,7 +811,7 @@ func (d *Device) Tx(pkt []uint8, timeoutMs uint32) error {
 	d.SetSyncWord(d.loraConf.SyncWord)
 	d.SetTx(timeoutMsToRtcSteps(timeoutMs))
 
-	msg := <-d.GetRadioEventChan()
+	msg := d.waitEvent()
 	if msg.EventType != lora.RadioEventTxDone {
 		return errUnexpectedTxRadioEvent
 	}
@@ -680,7 +841,7 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	d.SetDioIrqParams(irqVal, irqVal, SX126X_IRQ_NONE, SX126X_IRQ_NONE)
 	d.SetRx(timeoutMsToRtcSteps(timeoutMs))
 
-	msg := <-d.GetRadioEventChan()
+	msg := d.waitEvent()
 
 	if msg.EventType == lora.RadioEventTimeout {
 		return nil, nil
@@ -689,43 +850,109 @@ func (d *Device) Rx(timeoutMs uint32) ([]uint8, error) {
 	}
 
 	pLen, pStart := d.GetRxBufferStatus()
-	d.SetBufferBaseAddress(0, pStart+1)
-	pkt := d.ReadBuffer(pLen + 1)
-	pkt = pkt[1:]
-
-	return pkt, nil
+	n := copy(d.pktBuf[:], d.readBufferAt(pStart, pLen))
+	return d.pktBuf[:n], nil
 }
 
-// HandleInterrupt must be called by main code on DIO state change.
+// Cad runs channel activity detection with the current Lora configuration.
+// It returns true if LoRa activity was detected.
+func (d *Device) Cad() (bool, error) {
+	if d.loraConf.Freq == 0 {
+		return false, lora.ErrUndefinedLoraConf
+	}
+
+	if d.controller != nil {
+		if err := d.controller.SetRfSwitchMode(RFSWITCH_RX); err != nil {
+			return false, err
+		}
+	}
+
+	d.ClearIrqStatus(SX126X_IRQ_ALL)
+	irqVal := uint16(SX126X_IRQ_CAD_DONE | SX126X_IRQ_CAD_DETECTED)
+	d.SetStandby()
+	d.SetPacketType(SX126X_PACKET_TYPE_LORA)
+	d.SetRfFrequency(d.loraConf.Freq)
+	d.SetModulationParams(d.loraConf.Sf, bandwidth(d.loraConf.Bw), d.loraConf.Cr, d.loraConf.Ldr)
+	d.SetPacketParam(d.loraConf.Preamble, d.loraConf.HeaderType, d.loraConf.Crc, 0xFF, d.loraConf.Iq)
+	d.SetDioIrqParams(irqVal, irqVal, SX126X_IRQ_NONE, SX126X_IRQ_NONE)
+	d.SetCadParams(SX126X_CAD_ON_2_SYMB, cadDetPeak(d.loraConf.Sf), cadDetMin, SX126X_CAD_GOTO_STDBY, 0)
+	d.SetCad()
+
+	msg := d.waitEvent()
+	if msg.EventType != lora.RadioEventCadDone {
+		return false, errUnexpectedCadRadioEvent
+	}
+	return msg.IRQStatus&SX126X_IRQ_CAD_DETECTED != 0, nil
+}
+
+// cadDetMin and cadDetPeak values are from Semtech AN1200.48, page 41.
+const cadDetMin = 10
+
+func cadDetPeak(sf uint8) uint8 {
+	switch {
+	case sf <= lora.SpreadingFactor8:
+		return 22
+	case sf == lora.SpreadingFactor9:
+		return 23
+	case sf == lora.SpreadingFactor10:
+		return 24
+	case sf == lora.SpreadingFactor11:
+		return 25
+	default:
+		return 28
+	}
+}
+
+// RandomU32 returns a random number generated from RF noise.
+// It leaves the radio in standby.
+func (d *Device) RandomU32() uint32 {
+	d.SetStandby()
+	d.SetDioIrqParams(SX126X_IRQ_NONE, SX126X_IRQ_NONE, SX126X_IRQ_NONE, SX126X_IRQ_NONE)
+	d.SetRx(SX126X_RX_TIMEOUT_INF)
+	r, _ := d.ReadRegister(SX126X_REG_RANDOM_NUMBER_0, 4)
+	v := uint32(r[0])<<24 | uint32(r[1])<<16 | uint32(r[2])<<8 | uint32(r[3])
+	d.SetStandby()
+	return v
+}
+
+// HandleInterrupt reads and clears the IRQ status and sends the matching radio events.
+// It uses SPI, so call it from main code and not from an interrupt handler.
 func (d *Device) HandleInterrupt() {
 	st := d.GetIrqStatus()
 	d.ClearIrqStatus(SX126X_IRQ_ALL)
 
 	if (st & SX126X_IRQ_RX_DONE) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventRxDone, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventRxDone, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
 
 	if (st & SX126X_IRQ_TX_DONE) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventTxDone, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventTxDone, IRQStatus: uint16(st)}:
 		default:
 		}
 	}
 
 	if (st & SX126X_IRQ_TIMEOUT) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventTimeout, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventTimeout, IRQStatus: uint16(st)}:
 		default:
 		}
 
 	}
 
+	if (st & SX126X_IRQ_CAD_DONE) > 0 {
+		select {
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventCadDone, IRQStatus: uint16(st)}:
+		default:
+		}
+	}
+
 	if (st & SX126X_IRQ_CRC_ERR) > 0 {
 		select {
-		case d.radioEventChan <- lora.RadioEvent{lora.RadioEventCrcError, uint16(st), nil}:
+		case d.radioEventChan <- lora.RadioEvent{EventType: lora.RadioEventCrcError, IRQStatus: uint16(st)}:
 
 		default:
 		}

@@ -97,6 +97,7 @@ const (
 	SX126X_REG_RX_GAIN_RETENTION_0 = 0x029F // SX1268 datasheet v1.1, section 9.6
 	SX126X_REG_RX_GAIN_RETENTION_1 = 0x02A0 // SX1268 datasheet v1.1, section 9.6
 	SX126X_REG_RX_GAIN_RETENTION_2 = 0x02A1 // SX1268 datasheet v1.1, section 9.6
+	SX126X_REG_LR_SYNCH_TIMEOUT    = 0x0706 // Semtech LoRaMac-node sx126x.h
 
 	// SX126X SPI command variables
 	//SX126X_CMD_SET_SLEEP                                                MSB   LSB   DESCRIPTION
