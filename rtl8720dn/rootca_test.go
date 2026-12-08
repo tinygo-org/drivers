@@ -13,12 +13,21 @@ import (
 	"tinygo.org/x/drivers/netdev"
 )
 
-type caReply struct {
+const (
+	rpcTLSClientCreate byte = 0x01
+	rpcTLSInit         byte = 0x03
+	rpcTLSSetTimeout   byte = 0x05
+	rpcTLSGetSocket    byte = 0x06
+	rpcTLSSetRootCA    byte = 0x08
+	rpcTLSStartClient  byte = 0x12
+)
+
+type tlsRPCReply struct {
 	method byte
 	result uint32
 }
 
-func caDevice(replies ...caReply) (*rtl8720dn, *bytes.Buffer) {
+func newDeviceWithTLSReplies(replies ...tlsRPCReply) (*rtl8720dn, *bytes.Buffer) {
 	var input bytes.Buffer
 	for seq, reply := range replies {
 		msg := make([]byte, 8)
@@ -32,7 +41,7 @@ func caDevice(replies ...caReply) (*rtl8720dn, *bytes.Buffer) {
 	return r, output
 }
 
-func caRequests(t *testing.T, output *bytes.Buffer) [][]byte {
+func readTLSRequests(t *testing.T, output *bytes.Buffer) [][]byte {
 	t.Helper()
 	var requests [][]byte
 	data := output.Bytes()
@@ -57,7 +66,7 @@ func caRequests(t *testing.T, output *bytes.Buffer) [][]byte {
 	return requests
 }
 
-func caSocket(t *testing.T, r *rtl8720dn, want int) {
+func requireTLSSocket(t *testing.T, r *rtl8720dn, want int) {
 	t.Helper()
 	fd, err := r.Socket(netdev.AF_INET, netdev.SOCK_STREAM, netdev.IPPROTO_TLS)
 	if err != nil || fd != want {
@@ -65,7 +74,7 @@ func caSocket(t *testing.T, r *rtl8720dn, want int) {
 	}
 }
 
-func caMethods(t *testing.T, requests [][]byte, want []byte) {
+func checkTLSRPCMethods(t *testing.T, requests [][]byte, want []byte) {
 	t.Helper()
 	var got []byte
 	for _, request := range requests {
@@ -76,7 +85,7 @@ func caMethods(t *testing.T, requests [][]byte, want []byte) {
 	}
 }
 
-func caData(t *testing.T, request []byte, client uint32, pem string) {
+func checkRootCAPayload(t *testing.T, request []byte, client uint32, pem string) {
 	t.Helper()
 	if len(request) != 16+len(pem) || binary.LittleEndian.Uint32(request[8:]) != client ||
 		binary.LittleEndian.Uint32(request[12:]) != uint32(len(pem)) || string(request[16:]) != pem {
@@ -86,7 +95,14 @@ func caData(t *testing.T, request []byte, client uint32, pem string) {
 
 func TestRootCAOrderingAndEncoding(t *testing.T) {
 	for _, result := range []uint32{0, 0xffffffff} {
-		r, output := caDevice(caReply{1, 100}, caReply{3, 0}, caReply{5, 0}, caReply{8, result}, caReply{0x12, 7}, caReply{6, 7})
+		r, output := newDeviceWithTLSReplies(
+			tlsRPCReply{rpcTLSClientCreate, 100},
+			tlsRPCReply{rpcTLSInit, 0},
+			tlsRPCReply{rpcTLSSetTimeout, 0},
+			tlsRPCReply{rpcTLSSetRootCA, result},
+			tlsRPCReply{rpcTLSStartClient, 7},
+			tlsRPCReply{rpcTLSGetSocket, 7},
+		)
 		pem := "-----BEGIN CERTIFICATE-----\nfirst\n-----END CERTIFICATE-----\n" +
 			"-----BEGIN CERTIFICATE-----\nsecond\n-----END CERTIFICATE-----\n"
 		if err := r.SetRootCA(pem); err != nil {
@@ -95,13 +111,16 @@ func TestRootCAOrderingAndEncoding(t *testing.T) {
 		if output.Len() != 0 {
 			t.Fatal("Configuration sent an RPC request")
 		}
-		caSocket(t, r, 100)
+		requireTLSSocket(t, r, 100)
 		if err := r.Connect(100, "test.example", netip.MustParseAddrPort("192.0.2.1:443")); err != nil {
 			t.Fatal(err)
 		}
-		requests := caRequests(t, output)
-		caMethods(t, requests, []byte{1, 3, 5, 8, 0x12, 6})
-		caData(t, requests[3], 100, pem)
+		requests := readTLSRequests(t, output)
+		checkTLSRPCMethods(t, requests, []byte{
+			rpcTLSClientCreate, rpcTLSInit, rpcTLSSetTimeout, rpcTLSSetRootCA,
+			rpcTLSStartClient, rpcTLSGetSocket,
+		})
+		checkRootCAPayload(t, requests[3], 100, pem)
 		for _, request := range requests[1:] {
 			if binary.LittleEndian.Uint32(request[8:]) != 100 {
 				t.Fatal("Request uses the wrong client")
@@ -112,7 +131,13 @@ func TestRootCAOrderingAndEncoding(t *testing.T) {
 
 func TestRootCAEmpty(t *testing.T) {
 	for _, clear := range []bool{false, true} {
-		r, output := caDevice(caReply{1, 100}, caReply{3, 0}, caReply{5, 0}, caReply{0x12, 7}, caReply{6, 7})
+		r, output := newDeviceWithTLSReplies(
+			tlsRPCReply{rpcTLSClientCreate, 100},
+			tlsRPCReply{rpcTLSInit, 0},
+			tlsRPCReply{rpcTLSSetTimeout, 0},
+			tlsRPCReply{rpcTLSStartClient, 7},
+			tlsRPCReply{rpcTLSGetSocket, 7},
+		)
 		if clear {
 			if err := r.SetRootCA("old"); err != nil {
 				t.Fatal(err)
@@ -121,16 +146,24 @@ func TestRootCAEmpty(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		caSocket(t, r, 100)
+		requireTLSSocket(t, r, 100)
 		if err := r.Connect(100, "test.example", netip.MustParseAddrPort("192.0.2.1:443")); err != nil {
 			t.Fatal(err)
 		}
-		caMethods(t, caRequests(t, output), []byte{1, 3, 5, 0x12, 6})
+		checkTLSRPCMethods(t, readTLSRequests(t, output), []byte{
+			rpcTLSClientCreate, rpcTLSInit, rpcTLSSetTimeout,
+			rpcTLSStartClient, rpcTLSGetSocket,
+		})
 	}
 }
 
 func TestRootCASizeAndNUL(t *testing.T) {
-	r, output := caDevice(caReply{1, 100}, caReply{3, 0}, caReply{5, 0}, caReply{8, 0})
+	r, output := newDeviceWithTLSReplies(
+		tlsRPCReply{rpcTLSClientCreate, 100},
+		tlsRPCReply{rpcTLSInit, 0},
+		tlsRPCReply{rpcTLSSetTimeout, 0},
+		tlsRPCReply{rpcTLSSetRootCA, 0},
+	)
 	pem := strings.Repeat("x", 4080)
 	if err := r.SetRootCA(pem); err != nil {
 		t.Fatal(err)
@@ -143,30 +176,34 @@ func TestRootCASizeAndNUL(t *testing.T) {
 			t.Fatal("Invalid configuration changed or transmitted the CA data")
 		}
 	}
-	caSocket(t, r, 100)
-	requests := caRequests(t, output)
-	caMethods(t, requests, []byte{1, 3, 5, 8})
-	caData(t, requests[3], 100, pem)
+	requireTLSSocket(t, r, 100)
+	requests := readTLSRequests(t, output)
+	checkTLSRPCMethods(t, requests, []byte{rpcTLSClientCreate, rpcTLSInit, rpcTLSSetTimeout, rpcTLSSetRootCA})
+	checkRootCAPayload(t, requests[3], 100, pem)
 	if len(requests[3]) != 4096 {
 		t.Fatal("Maximum CA request does not have 4096 bytes")
 	}
 }
 
 func TestRootCAExistingAndNewClients(t *testing.T) {
-	r, output := caDevice(
-		caReply{1, 100}, caReply{3, 0}, caReply{5, 0}, caReply{8, 0},
-		caReply{1, 200}, caReply{3, 0}, caReply{5, 0}, caReply{8, 0},
-		caReply{0x12, 7}, caReply{6, 7}, caReply{0x12, 8}, caReply{6, 8},
-		caReply{1, 300}, caReply{3, 0}, caReply{5, 0},
+	r, output := newDeviceWithTLSReplies(
+		tlsRPCReply{rpcTLSClientCreate, 100}, tlsRPCReply{rpcTLSInit, 0},
+		tlsRPCReply{rpcTLSSetTimeout, 0}, tlsRPCReply{rpcTLSSetRootCA, 0},
+		tlsRPCReply{rpcTLSClientCreate, 200}, tlsRPCReply{rpcTLSInit, 0},
+		tlsRPCReply{rpcTLSSetTimeout, 0}, tlsRPCReply{rpcTLSSetRootCA, 0},
+		tlsRPCReply{rpcTLSStartClient, 7}, tlsRPCReply{rpcTLSGetSocket, 7},
+		tlsRPCReply{rpcTLSStartClient, 8}, tlsRPCReply{rpcTLSGetSocket, 8},
+		tlsRPCReply{rpcTLSClientCreate, 300}, tlsRPCReply{rpcTLSInit, 0},
+		tlsRPCReply{rpcTLSSetTimeout, 0},
 	)
 	if err := r.SetRootCA("first"); err != nil {
 		t.Fatal(err)
 	}
-	caSocket(t, r, 100)
+	requireTLSSocket(t, r, 100)
 	if err := r.SetRootCA("second"); err != nil {
 		t.Fatal(err)
 	}
-	caSocket(t, r, 200)
+	requireTLSSocket(t, r, 200)
 	if err := r.SetRootCA(""); err != nil {
 		t.Fatal(err)
 	}
@@ -175,9 +212,14 @@ func TestRootCAExistingAndNewClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	caSocket(t, r, 300)
-	requests := caRequests(t, output)
-	caMethods(t, requests, []byte{1, 3, 5, 8, 1, 3, 5, 8, 0x12, 6, 0x12, 6, 1, 3, 5})
-	caData(t, requests[3], 100, "first")
-	caData(t, requests[7], 200, "second")
+	requireTLSSocket(t, r, 300)
+	requests := readTLSRequests(t, output)
+	checkTLSRPCMethods(t, requests, []byte{
+		rpcTLSClientCreate, rpcTLSInit, rpcTLSSetTimeout, rpcTLSSetRootCA,
+		rpcTLSClientCreate, rpcTLSInit, rpcTLSSetTimeout, rpcTLSSetRootCA,
+		rpcTLSStartClient, rpcTLSGetSocket, rpcTLSStartClient, rpcTLSGetSocket,
+		rpcTLSClientCreate, rpcTLSInit, rpcTLSSetTimeout,
+	})
+	checkRootCAPayload(t, requests[3], 100, "first")
+	checkRootCAPayload(t, requests[7], 200, "second")
 }

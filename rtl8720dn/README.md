@@ -24,19 +24,35 @@ https://wiki.seeedstudio.com/Wio-Terminal-Network-Overview/
 
 Use `SetRootCA` to enable server certificate verification for TLS connections on RTL8720DN.
 
+For `probe.Probe()` on Wio Terminal, add the imports below and embed the PEM file.
+
 ```go
-import _ "embed"
+import (
+	_ "embed"
+
+	"tinygo.org/x/drivers/netlink/probe"
+)
 
 //go:embed rootca.pem
 var rootCA string
+```
 
-// Configure the device before opening TLS sockets.
-if err := device.SetRootCA(rootCA); err != nil {
-    panic(err)
+In `main`, configure the device returned by `probe.Probe()` before opening a TLS connection.
+
+```go
+link, device := probe.Probe()
+caSetter, ok := device.(interface{ SetRootCA(string) error })
+if !ok {
+	panic("network device does not support SetRootCA")
+}
+if err := caSetter.SetRootCA(rootCA); err != nil {
+	panic(err)
 }
 ```
 
-`device` is the RTL8720DN device returned by `New`. The setting applies to newly created TLS sockets; existing sockets are unaffected. An empty string disables certificate verification for subsequent sockets.
+Use `link` to connect to Wi-Fi as in the [TLS client example](../examples/net/tlsclient/). If you construct the RTL8720DN device with `rtl8720dn.New`, call `SetRootCA` directly on the returned device.
+
+The setting applies to newly created TLS sockets. An empty string disables certificate verification for subsequent sockets.
 
 The PEM data may contain multiple concatenated CA certificates, up to **4080 bytes in total**. For example, to obtain SSL.com TLS RSA Root CA 2022 for connecting to `example.com`:
 
