@@ -14,6 +14,7 @@ var (
 	errModemTimeout = errors.New("unor4wifi: modem response timeout")
 	errModemParse   = errors.New("unor4wifi: modem response parse error")
 	errInvalidArg   = errors.New("unor4wifi: control character in argument")
+	errConnReset    = errors.New("unor4wifi: connection reset")
 )
 
 const (
@@ -100,12 +101,17 @@ func (m *modem) waitResult(deadline time.Time) (string, error) {
 		case line == tokenError:
 			return strings.TrimSpace(sb.String()), errModemError
 		case first && len(line) > 0 && line[0] == '+':
+			isSetCARoot := strings.HasPrefix(line, "+SETCAROOT:")
 			if i := strings.IndexAny(line, ":="); i >= 0 {
-				line = line[i+1:]
+				line = strings.TrimLeft(line[i+1:], " ")
 			} else {
 				line = ""
 			}
-			sb.WriteString(strings.TrimLeft(line, " "))
+			// +SETCAROOT omits the line end before OK, see cmds_wifi_SSL.h.
+			if isSetCARoot && line == tokenOK {
+				return "", nil
+			}
+			sb.WriteString(line)
 			first = false
 		case first && line == "":
 			// Skip empty lines before the prompt.
@@ -148,14 +154,20 @@ func (m *modem) execInt(cmd string) (int, error) {
 }
 
 // execSend sends a command followed by raw payload bytes and waits for OK.
-func (m *modem) execSend(cmd string, payload []byte) error {
+func (m *modem) execSend(cmd string, payloads ...[]byte) error {
 	m.flushInput()
 	if debugging(debugCmd) {
-		print("    [-->] ", cmd, ", len(payload): ", len(payload), "\r\n")
+		n := 0
+		for _, p := range payloads {
+			n += len(p)
+		}
+		print("    [-->] ", cmd, ", len(payload): ", n, "\r\n")
 	}
 	m.writeString(cmd)
 	m.writeString("\r\n")
-	m.uart.Write(payload)
+	for _, p := range payloads {
+		m.uart.Write(p)
+	}
 	_, err := m.waitResult(time.Now().Add(m.timeout))
 	return err
 }

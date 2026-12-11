@@ -3,8 +3,9 @@
 // firmware. This driver talks to that firmware over UART with the same AT
 // style protocol that the Arduino WiFiS3 library uses.
 //
-// Supported: STA and AP mode, TCP client, TCP server, UDP, DNS lookup.
-// Not supported: TLS offload (use Go TLS), socket options.
+// Supported: STA and AP mode, TCP client, TCP server, TLS client, UDP, DNS lookup.
+// Not supported: TLS server, socket options.
+// TLS runs on the ESP32-S3 and ignores tls.Config, see README.md.
 //
 // References:
 // https://github.com/arduino/uno-r4-wifi-usb-bridge/blob/main/UNOR4USBBridge/commands.h
@@ -48,6 +49,11 @@ const (
 	pollInterval = 5 * time.Millisecond
 	// TCP connect timeout passed to the firmware.
 	connectTimeout = 10 * time.Second
+	// Fixed TLS handshake limit in the bridge's arduino-esp32 2.0.9 core,
+	// see WiFiClientSecure.cpp handshake_timeout.
+	tlsHandshakeTimeout = 120 * time.Second
+	// MBEDTLS_ERR_NET_CONN_RESET in mbedtls/net_sockets.h of the same core.
+	mbedtlsConnReset = -0x50
 	// Interval between +BEGINSTA status probes while a connect is pending.
 	probeInterval = 4 * time.Second
 
@@ -76,7 +82,37 @@ type Config struct {
 	BaudRate uint32
 	// Timeout for one modem transaction. Default 10 s.
 	Timeout time.Duration
+	// Optional PEM root CA certificate for TLS connections.
+	RootCA []byte
 }
+
+type clientCmds struct {
+	begin     string
+	connect   string
+	send      string
+	receive   string
+	connected string
+	close     string
+}
+
+var (
+	tcpCmds = clientCmds{
+		begin:     "AT+BEGINCLIENT",
+		connect:   "AT+CLIENTCONNECT=",
+		send:      "AT+CLIENTSEND=",
+		receive:   "AT+CLIENTRECEIVE=",
+		connected: "AT+CLIENTCONNECTED=",
+		close:     "AT+CLIENTCLOSE=",
+	}
+	tlsCmds = clientCmds{
+		begin:     "AT+SSLBEGINCLIENT",
+		connect:   "AT+SSLCLIENTCONNECT=",
+		send:      "AT+SSLCLIENTSEND=",
+		receive:   "AT+SSLCLIENTRECEIVE=",
+		connected: "AT+SSLCLIENTCONNECTED=",
+		close:     "AT+SSLCLIENTCLOSE=",
+	}
+)
 
 type socket struct {
 	protocol int
@@ -85,6 +121,13 @@ type socket struct {
 	server    bool
 	laddr     netip.AddrPort
 	raddr     netip.AddrPort
+}
+
+func (s *socket) cmds() *clientCmds {
+	if s.protocol == netdev.IPPROTO_TLS {
+		return &tlsCmds
+	}
+	return &tcpCmds
 }
 
 type device struct {
@@ -527,6 +570,7 @@ func (d *device) Socket(domain int, stype int, protocol int) (int, error) {
 	}
 	switch {
 	case protocol == netdev.IPPROTO_TCP && stype == netdev.SOCK_STREAM:
+	case protocol == netdev.IPPROTO_TLS && stype == netdev.SOCK_STREAM:
 	case protocol == netdev.IPPROTO_UDP && stype == netdev.SOCK_DGRAM:
 	default:
 		return -1, netdev.ErrProtocolNotSupported
@@ -580,6 +624,23 @@ func (d *device) Bind(sockfd int, ip netip.AddrPort) error {
 	return nil
 }
 
+var nulByte = []byte{0}
+
+func (d *device) setCARoot(sock int) error {
+	s := strconv.Itoa(sock)
+	if ca := d.cfg.RootCA; len(ca) > 0 {
+		// _SETCAROOT passes clients_ca.data() to setCACert without adding NUL, see cmds_wifi_SSL.h.
+		if ca[len(ca)-1] != 0 {
+			cmd := "AT+SETCAROOT=" + s + "," + strconv.Itoa(len(ca)+1)
+			return d.modem.execSend(cmd, ca, nulByte)
+		}
+		cmd := "AT+SETCAROOT=" + s + "," + strconv.Itoa(len(ca))
+		return d.modem.execSend(cmd, ca)
+	}
+	_, err := d.modem.exec("AT+SETCAROOT=" + s)
+	return err
+}
+
 func (d *device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	if debugging(debugNetdev) {
 		print("[Connect] sockfd: ", sockfd, ", host: ", host, ", addr: ", ip.String(), "\r\n")
@@ -598,26 +659,44 @@ func (d *device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 		return d.udpBegin(s)
 	}
 
-	if host == "" {
+	if s.protocol == netdev.IPPROTO_TLS {
+		if host == "" {
+			return netdev.ErrHostUnknown
+		}
+	} else if host == "" {
 		host = ip.Addr().String()
 	}
 	if err := checkArg(host); err != nil {
 		return err
 	}
 
+	cmds := s.cmds()
 	if s.modemSock < 0 {
-		n, err := d.modem.execInt("AT+BEGINCLIENT")
+		n, err := d.modem.execInt(cmds.begin)
 		if err != nil {
-			return err
+			if err == errModemError {
+				return netdev.ErrNoMoreSockets
+			}
+			return netlink.ErrConnectFailed
 		}
 		s.modemSock = n
 	}
 
+	if s.protocol == netdev.IPPROTO_TLS {
+		if err := d.setCARoot(s.modemSock); err != nil {
+			return netlink.ErrConnectFailed
+		}
+	}
+
 	// WiFiS3 uses +CLIENTCONNECT only with a timeout, else +CLIENTCONNECTNAME.
 	// This driver always passes a timeout, which the firmware accepts for names too.
-	cmd := "AT+CLIENTCONNECT=" + strconv.Itoa(s.modemSock) + "," + escapeArg(host) + "," +
+	cmd := cmds.connect + strconv.Itoa(s.modemSock) + "," + escapeArg(host) + "," +
 		strconv.Itoa(int(ip.Port())) + "," + strconv.Itoa(int(connectTimeout/time.Millisecond))
-	if _, err := d.modem.execTimeout(cmd, connectTimeout+d.modem.timeout); err != nil {
+	wait := connectTimeout + d.modem.timeout
+	if s.protocol == netdev.IPPROTO_TLS {
+		wait += tlsHandshakeTimeout
+	}
+	if _, err := d.modem.execTimeout(cmd, wait); err != nil {
 		return netlink.ErrConnectFailed
 	}
 	return nil
@@ -703,6 +782,7 @@ func (d *device) Accept(sockfd int) (int, netip.AddrPort, error) {
 }
 
 func (d *device) sendTCP(s *socket, buf []byte) (int, error) {
+	cmds := s.cmds()
 	sock := strconv.Itoa(s.modemSock)
 	sent := 0
 	for sent < len(buf) {
@@ -711,7 +791,7 @@ func (d *device) sendTCP(s *socket, buf []byte) (int, error) {
 			end = len(buf)
 		}
 		chunk := buf[sent:end]
-		cmd := "AT+CLIENTSEND=" + sock + "," + strconv.Itoa(len(chunk))
+		cmd := cmds.send + sock + "," + strconv.Itoa(len(chunk))
 		if err := d.modem.execSend(cmd, chunk); err != nil {
 			return sent, err
 		}
@@ -781,14 +861,39 @@ func (d *device) recvOnce(s *socket, buf []byte) (int, error) {
 		return d.modem.execSized("AT+UDPREAD="+sock+","+strconv.Itoa(want), buf)
 	}
 
-	n, err := d.modem.execSized("AT+CLIENTRECEIVE="+sock+","+strconv.Itoa(want), buf)
+	cmds := s.cmds()
+	if s.protocol == netdev.IPPROTO_TLS {
+		// _SSLCLIENTRECEIVE resizes a vector to negative available() on EOF, see cmds_wifi_SSL.h.
+		avail, err := d.modem.execInt("AT+SSLAVAILABLE=" + sock)
+		if err != nil {
+			return 0, err
+		}
+		// A negative value is the mbedTLS error from WiFiClientSecure::available.
+		if avail == mbedtlsConnReset {
+			return 0, errConnReset
+		}
+		if avail < 0 {
+			return 0, io.EOF
+		}
+		if avail == 0 {
+			connected, err := d.modem.execInt(cmds.connected + sock)
+			if err != nil || connected == 0 {
+				return 0, io.EOF
+			}
+			return 0, nil
+		}
+		if avail < want {
+			want = avail
+		}
+	}
+	n, err := d.modem.execSized(cmds.receive+sock+","+strconv.Itoa(want), buf)
 	if err != nil {
 		return 0, err
 	}
 	if n > 0 {
 		return n, nil
 	}
-	connected, err := d.modem.execInt("AT+CLIENTCONNECTED=" + sock)
+	connected, err := d.modem.execInt(cmds.connected + sock)
 	if err != nil || connected == 0 {
 		return 0, io.EOF
 	}
@@ -810,6 +915,10 @@ func (d *device) Recv(sockfd int, buf []byte, flags int, deadline time.Time) (in
 		if s.modemSock < 0 {
 			d.mu.Unlock()
 			return 0, netdev.ErrInvalidSocketFd
+		}
+		if len(buf) == 0 {
+			d.mu.Unlock()
+			return 0, nil
 		}
 		n, err := d.recvOnce(s, buf)
 		d.mu.Unlock()
@@ -843,7 +952,7 @@ func (d *device) Close(sockfd int) error {
 		case s.server:
 			_, err = d.modem.exec("AT+SERVEREND=" + sock)
 		default:
-			_, err = d.modem.exec("AT+CLIENTCLOSE=" + sock)
+			_, err = d.modem.exec(s.cmds().close + sock)
 		}
 	}
 	d.sockets[sockfd] = nil
