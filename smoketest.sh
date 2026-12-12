@@ -207,3 +207,6 @@ tinygo build -size short -o ./build/test.hex -target=arduino-uno-r4-wifi ./examp
 # network examples (unor4wifi)
 tinygo build -size short -o ./build/test.hex -target=arduino-uno-r4-wifi -stack-size 4kb ./examples/net/tcpclient/
 tinygo build -size short -o ./build/test.hex -target=arduino-uno-r4-wifi -stack-size 4kb ./examples/net/ntpclient/
+tinygo build -size short -o ./build/test.hex -target=arduino-uno-r4-wifi -stack-size 4kb ./examples/net/tlsclient/
+tinygo build -size short -o ./build/test.hex -tags=noslog -target=arduino-uno-r4-wifi -stack-size 4kb ./examples/net/webserver-httphi/
+tinygo build -size short -o ./build/test.hex -tags=noslog -target=arduino-uno-r4-wifi -stack-size 4kb ./examples/net/webstatic-httphi/
