@@ -3,7 +3,7 @@
 //
 // $ curl http://10.0.0.2
 
-//go:build ninafw || wioterminal
+//go:build ninafw || wioterminal || arduino_uno_r4_wifi
 
 package main
 
