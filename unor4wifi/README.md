@@ -55,6 +55,9 @@ TLS notes:
   so servers signed by other CAs fail while it is set.
 - Every TLS failure (bad certificate, wrong host, timeout) returns
   `netlink.ErrConnectFailed`. The bridge reports no reason.
+- A read on a TLS connection returns `io.EOF` when the server closes the
+  connection, with or without a TLS close_notify, and an error when the
+  connection is reset.
 - A TLS connect can take up to about 2 minutes, because the bridge allows
   120 s for the handshake. A typical handshake takes about 3 s.
 
@@ -70,14 +73,21 @@ reports a wrong password only after roughly 10 s, so with the default
 
 The RA4M1 has 256 KB of flash. The `net/http` package does not fit.
 Use the `net` package directly, or a small client such as the `ntpclient`
-or `tcpclient` examples.
+or `tcpclient` examples. For an HTTP server, the heapless `httphi` router
+from [lneto][lneto] fits, see the `webserver-httphi` and `webstatic-httphi`
+examples.
 
 Build with `-target=arduino-uno-r4-wifi -stack-size 4kb`. The RA4M1 has
 32 KB of RAM and each goroutine gets a stack of the given size, so a much
 larger stack size leaves too little heap. With 2 KB the `ntpclient` example
 overflows the stack while connecting. The network examples that fit in flash
-(`socket`, `tcpclient`, `tcpecho`, `ntpclient`, `tlsclient`, `webclient`)
-carry the `arduino_uno_r4_wifi` build tag.
+(`socket`, `tcpclient`, `tcpecho`, `ntpclient`, `tlsclient`, `webclient`,
+`webserver-httphi`, `webstatic-httphi`) carry the `arduino_uno_r4_wifi`
+build tag.
+
+Socket send, receive and close do not allocate on the heap, and neither
+does polling while a `Read` or `Accept` waits for data. Opening a
+connection allocates a few hundred bytes.
 
 Do not use `io.Copy` with a `net.TCPConn` on this board. It allocates a
 32 KB buffer. Use a `Read`/`Write` loop with a small buffer instead.
@@ -98,6 +108,7 @@ Text responses look like `+CMD:<data>\r\nOK\r\n`. Binary responses from
 bytes.
 
 [bridge]: https://github.com/arduino/uno-r4-wifi-usb-bridge
+[lneto]: https://github.com/soypat/lneto
 [commands]: https://github.com/arduino/uno-r4-wifi-usb-bridge/blob/main/UNOR4USBBridge/commands.h
 [netif]: https://github.com/arduino/uno-r4-wifi-usb-bridge/blob/main/UNOR4USBBridge/cmds_wifi_netif.h
 [ssl]: https://github.com/arduino/uno-r4-wifi-usb-bridge/blob/main/UNOR4USBBridge/cmds_wifi_SSL.h
