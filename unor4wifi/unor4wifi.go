@@ -209,7 +209,7 @@ func (d *device) reset() error {
 	d.serversBegun = 0
 	var err error
 	for i := 0; i < 10; i++ {
-		_, err = d.modem.execTimeout("AT+SOFTRESETWIFI", 500*time.Millisecond)
+		_, err = d.modem.execTimeout(500*time.Millisecond, "AT+SOFTRESETWIFI")
 		if err == nil {
 			return nil
 		}
@@ -597,7 +597,7 @@ func (d *device) udpBegin(s *socket) error {
 	if udp >= maxUDP {
 		return netdev.ErrNoMoreSockets
 	}
-	n, err := d.modem.execInt("AT+UDPBEGIN=" + strconv.Itoa(int(s.laddr.Port())))
+	n, err := d.modem.execInt("AT+UDPBEGIN=", int(s.laddr.Port()))
 	if err != nil {
 		return err
 	}
@@ -627,17 +627,14 @@ func (d *device) Bind(sockfd int, ip netip.AddrPort) error {
 var nulByte = []byte{0}
 
 func (d *device) setCARoot(sock int) error {
-	s := strconv.Itoa(sock)
 	if ca := d.cfg.RootCA; len(ca) > 0 {
 		// _SETCAROOT passes clients_ca.data() to setCACert without adding NUL, see cmds_wifi_SSL.h.
 		if ca[len(ca)-1] != 0 {
-			cmd := "AT+SETCAROOT=" + s + "," + strconv.Itoa(len(ca)+1)
-			return d.modem.execSend(cmd, ca, nulByte)
+			return d.modem.execSend(d.modem.cmd("AT+SETCAROOT=", sock, len(ca)+1), ca, nulByte)
 		}
-		cmd := "AT+SETCAROOT=" + s + "," + strconv.Itoa(len(ca))
-		return d.modem.execSend(cmd, ca)
+		return d.modem.execSend(d.modem.cmd("AT+SETCAROOT=", sock, len(ca)), ca)
 	}
-	_, err := d.modem.exec("AT+SETCAROOT=" + s)
+	_, err := d.modem.exec("AT+SETCAROOT=", sock)
 	return err
 }
 
@@ -690,13 +687,12 @@ func (d *device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 
 	// WiFiS3 uses +CLIENTCONNECT only with a timeout, else +CLIENTCONNECTNAME.
 	// This driver always passes a timeout, which the firmware accepts for names too.
-	cmd := cmds.connect + strconv.Itoa(s.modemSock) + "," + escapeArg(host) + "," +
-		strconv.Itoa(int(ip.Port())) + "," + strconv.Itoa(int(connectTimeout/time.Millisecond))
+	prefix := cmds.connect + strconv.Itoa(s.modemSock) + "," + escapeArg(host) + ","
 	wait := connectTimeout + d.modem.timeout
 	if s.protocol == netdev.IPPROTO_TLS {
 		wait += tlsHandshakeTimeout
 	}
-	if _, err := d.modem.execTimeout(cmd, wait); err != nil {
+	if _, err := d.modem.execTimeout(wait, prefix, int(ip.Port()), int(connectTimeout/time.Millisecond)); err != nil {
 		return netlink.ErrConnectFailed
 	}
 	return nil
@@ -730,12 +726,12 @@ func (d *device) Listen(sockfd int, backlog int) error {
 	return nil
 }
 
-func (d *device) remoteAddr(sock string) netip.AddrPort {
-	ipStr, err := d.modem.exec("AT+REMOTEIP=" + sock)
+func (d *device) remoteAddr(sock int) netip.AddrPort {
+	ipStr, err := d.modem.exec("AT+REMOTEIP=", sock)
 	if err != nil {
 		return netip.AddrPort{}
 	}
-	port, err := d.modem.execInt("AT+REMOTEPORT=" + sock)
+	port, err := d.modem.execInt("AT+REMOTEPORT=", sock)
 	if err != nil {
 		return netip.AddrPort{}
 	}
@@ -759,7 +755,7 @@ func (d *device) Accept(sockfd int) (int, netip.AddrPort, error) {
 			d.mu.Unlock()
 			return -1, netip.AddrPort{}, netdev.ErrNotSupported
 		}
-		n, err := d.modem.execInt("AT+SERVERACCEPT=" + strconv.Itoa(s.modemSock))
+		n, err := d.modem.execInt("AT+SERVERACCEPT=", s.modemSock)
 		if err != nil {
 			d.mu.Unlock()
 			return -1, netip.AddrPort{}, err
@@ -767,12 +763,12 @@ func (d *device) Accept(sockfd int) (int, netip.AddrPort, error) {
 		if n >= 0 {
 			fd, cs, err := d.newSocket(netdev.IPPROTO_TCP, n)
 			if err != nil {
-				d.modem.exec("AT+CLIENTCLOSE=" + strconv.Itoa(n))
+				d.modem.exec("AT+CLIENTCLOSE=", n)
 				d.mu.Unlock()
 				return -1, netip.AddrPort{}, err
 			}
 			cs.laddr = s.laddr
-			cs.raddr = d.remoteAddr(strconv.Itoa(n))
+			cs.raddr = d.remoteAddr(n)
 			d.mu.Unlock()
 			return fd, cs.raddr, nil
 		}
@@ -783,7 +779,6 @@ func (d *device) Accept(sockfd int) (int, netip.AddrPort, error) {
 
 func (d *device) sendTCP(s *socket, buf []byte) (int, error) {
 	cmds := s.cmds()
-	sock := strconv.Itoa(s.modemSock)
 	sent := 0
 	for sent < len(buf) {
 		end := sent + maxChunk
@@ -791,8 +786,7 @@ func (d *device) sendTCP(s *socket, buf []byte) (int, error) {
 			end = len(buf)
 		}
 		chunk := buf[sent:end]
-		cmd := cmds.send + sock + "," + strconv.Itoa(len(chunk))
-		if err := d.modem.execSend(cmd, chunk); err != nil {
+		if err := d.modem.execSend(d.modem.cmd(cmds.send, s.modemSock, len(chunk)), chunk); err != nil {
 			return sent, err
 		}
 		sent += len(chunk)
@@ -801,17 +795,15 @@ func (d *device) sendTCP(s *socket, buf []byte) (int, error) {
 }
 
 func (d *device) sendUDP(s *socket, buf []byte) (int, error) {
-	sock := strconv.Itoa(s.modemSock)
-	cmd := "AT+UDPBEGINPACKETIP=" + sock + "," +
-		strconv.Itoa(int(s.raddr.Port())) + "," + s.raddr.Addr().String()
-	if _, err := d.modem.exec(cmd); err != nil {
+	cmd := d.modem.cmd("AT+UDPBEGINPACKETIP=", s.modemSock, int(s.raddr.Port()))
+	cmd = s.raddr.Addr().AppendTo(append(cmd, ','))
+	if _, err := d.modem.run(cmd, d.modem.timeout); err != nil {
 		return 0, err
 	}
-	cmd = "AT+UDPWRITE=" + sock + "," + strconv.Itoa(len(buf))
-	if err := d.modem.execSend(cmd, buf); err != nil {
+	if err := d.modem.execSend(d.modem.cmd("AT+UDPWRITE=", s.modemSock, len(buf)), buf); err != nil {
 		return 0, err
 	}
-	if _, err := d.modem.exec("AT+UDPENDPACKET=" + sock); err != nil {
+	if _, err := d.modem.exec("AT+UDPENDPACKET=", s.modemSock); err != nil {
 		return 0, err
 	}
 	return len(buf), nil
@@ -841,14 +833,14 @@ func (d *device) Send(sockfd int, buf []byte, flags int, deadline time.Time) (in
 // recvOnce performs one receive attempt. Returns 0, nil when no data is
 // available yet, and io.EOF when the connection is closed.
 func (d *device) recvOnce(s *socket, buf []byte) (int, error) {
-	sock := strconv.Itoa(s.modemSock)
+	sock := s.modemSock
 	want := len(buf)
 	if want > maxChunk {
 		want = maxChunk
 	}
 
 	if s.protocol == netdev.IPPROTO_UDP {
-		n, err := d.modem.execInt("AT+UDPPARSE=" + sock)
+		n, err := d.modem.execInt("AT+UDPPARSE=", sock)
 		if err != nil {
 			return 0, err
 		}
@@ -858,13 +850,13 @@ func (d *device) recvOnce(s *socket, buf []byte) (int, error) {
 		if n < want {
 			want = n
 		}
-		return d.modem.execSized("AT+UDPREAD="+sock+","+strconv.Itoa(want), buf)
+		return d.modem.execSized(d.modem.cmd("AT+UDPREAD=", sock, want), buf)
 	}
 
 	cmds := s.cmds()
 	if s.protocol == netdev.IPPROTO_TLS {
 		// _SSLCLIENTRECEIVE resizes a vector to negative available() on EOF, see cmds_wifi_SSL.h.
-		avail, err := d.modem.execInt("AT+SSLAVAILABLE=" + sock)
+		avail, err := d.modem.execInt("AT+SSLAVAILABLE=", sock)
 		if err != nil {
 			return 0, err
 		}
@@ -876,7 +868,7 @@ func (d *device) recvOnce(s *socket, buf []byte) (int, error) {
 			return 0, io.EOF
 		}
 		if avail == 0 {
-			connected, err := d.modem.execInt(cmds.connected + sock)
+			connected, err := d.modem.execInt(cmds.connected, sock)
 			if err != nil || connected == 0 {
 				return 0, io.EOF
 			}
@@ -886,14 +878,14 @@ func (d *device) recvOnce(s *socket, buf []byte) (int, error) {
 			want = avail
 		}
 	}
-	n, err := d.modem.execSized(cmds.receive+sock+","+strconv.Itoa(want), buf)
+	n, err := d.modem.execSized(d.modem.cmd(cmds.receive, sock, want), buf)
 	if err != nil {
 		return 0, err
 	}
 	if n > 0 {
 		return n, nil
 	}
-	connected, err := d.modem.execInt(cmds.connected + sock)
+	connected, err := d.modem.execInt(cmds.connected, sock)
 	if err != nil || connected == 0 {
 		return 0, io.EOF
 	}
@@ -945,14 +937,14 @@ func (d *device) Close(sockfd int) error {
 		return err
 	}
 	if s.modemSock >= 0 {
-		sock := strconv.Itoa(s.modemSock)
+		sock := s.modemSock
 		switch {
 		case s.protocol == netdev.IPPROTO_UDP:
-			_, err = d.modem.exec("AT+UDPSTOP=" + sock)
+			_, err = d.modem.exec("AT+UDPSTOP=", sock)
 		case s.server:
-			_, err = d.modem.exec("AT+SERVEREND=" + sock)
+			_, err = d.modem.exec("AT+SERVEREND=", sock)
 		default:
-			_, err = d.modem.exec(s.cmds().close + sock)
+			_, err = d.modem.exec(s.cmds().close, sock)
 		}
 	}
 	d.sockets[sockfd] = nil
