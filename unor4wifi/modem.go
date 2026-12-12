@@ -1,11 +1,11 @@
 package unor4wifi
 
 import (
+	"bytes"
 	"errors"
 	"machine"
 	"runtime"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -14,6 +14,7 @@ var (
 	errModemTimeout = errors.New("unor4wifi: modem response timeout")
 	errModemParse   = errors.New("unor4wifi: modem response parse error")
 	errInvalidArg   = errors.New("unor4wifi: control character in argument")
+	errConnReset    = errors.New("unor4wifi: connection reset")
 )
 
 const (
@@ -30,6 +31,8 @@ type modem struct {
 	uart    *machine.UART
 	timeout time.Duration
 	line    [maxLine]byte
+	resp    [maxLine]byte
+	out     [maxLine]byte
 }
 
 func (m *modem) readByte(deadline time.Time) (byte, error) {
@@ -42,24 +45,24 @@ func (m *modem) readByte(deadline time.Time) (byte, error) {
 	return m.uart.ReadByte()
 }
 
-// readLine reads a line and strips the trailing CR LF. Lines longer than
-// maxLine are discarded up to the LF and return errModemParse.
-func (m *modem) readLine(deadline time.Time) (string, error) {
+// readLine reads a line without CR LF, returning errModemParse on overflow.
+// The returned slice aliases m.line until the next readLine call.
+func (m *modem) readLine(deadline time.Time) ([]byte, error) {
 	n := 0
 	overflow := false
 	for {
 		c, err := m.readByte(deadline)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if c == '\n' {
 			if overflow {
-				return "", errModemParse
+				return nil, errModemParse
 			}
 			if n > 0 && m.line[n-1] == '\r' {
 				n--
 			}
-			return string(m.line[:n]), nil
+			return m.line[:n], nil
 		}
 		if n < len(m.line) {
 			m.line[n] = c
@@ -70,10 +73,6 @@ func (m *modem) readLine(deadline time.Time) (string, error) {
 	}
 }
 
-func (m *modem) writeString(s string) {
-	m.uart.Write([]byte(s))
-}
-
 func (m *modem) flushInput() {
 	for m.uart.Buffered() > 0 {
 		m.uart.ReadByte()
@@ -81,94 +80,134 @@ func (m *modem) flushInput() {
 }
 
 // waitResult reads response lines until OK or ERROR.
-// Data lines are collected into a single string. Multiple data lines are
-// joined with "\r\n".
-func (m *modem) waitResult(deadline time.Time) (string, error) {
-	var sb strings.Builder
+// Data lines are joined with "\r\n". The result usually aliases m.resp.
+func (m *modem) waitResult(deadline time.Time) ([]byte, error) {
+	res := m.resp[:0]
 	first := true
 	for {
 		line, err := m.readLine(deadline)
 		if err != nil {
-			return sb.String(), err
+			return nil, err
 		}
 		if debugging(debugCmd) {
-			print("    [<--] ", line, "\r\n")
+			print("    [<--] ", string(line), "\r\n")
 		}
 		switch {
-		case line == tokenOK:
-			return strings.TrimSpace(sb.String()), nil
-		case line == tokenError:
-			return strings.TrimSpace(sb.String()), errModemError
+		case string(line) == tokenOK:
+			return bytes.TrimSpace(res), nil
+		case string(line) == tokenError:
+			return nil, errModemError
 		case first && len(line) > 0 && line[0] == '+':
-			if i := strings.IndexAny(line, ":="); i >= 0 {
-				line = line[i+1:]
+			isSetCARoot := bytes.HasPrefix(line, []byte("+SETCAROOT:"))
+			if i := bytes.IndexAny(line, ":="); i >= 0 {
+				line = bytes.TrimLeft(line[i+1:], " ")
 			} else {
-				line = ""
+				line = nil
 			}
-			sb.WriteString(strings.TrimLeft(line, " "))
+			// +SETCAROOT omits the line end before OK, see cmds_wifi_SSL.h.
+			if isSetCARoot && string(line) == tokenOK {
+				return nil, nil
+			}
+			res = append(res, line...)
 			first = false
-		case first && line == "":
+		case first && len(line) == 0:
 			// Skip empty lines before the prompt.
 		default:
 			if !first {
-				sb.WriteString("\r\n")
+				res = append(res, "\r\n"...)
 			}
-			sb.WriteString(line)
+			res = append(res, line...)
 			first = false
 		}
 	}
 }
 
-// exec sends a command and returns the response data.
-func (m *modem) exec(cmd string) (string, error) {
-	return m.execTimeout(cmd, m.timeout)
+// cmd builds prefix followed by comma separated args in m.out.
+func (m *modem) cmd(prefix string, args ...int) []byte {
+	b := append(m.out[:0], prefix...)
+	for i, a := range args {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = strconv.AppendInt(b, int64(a), 10)
+	}
+	return b
 }
 
-func (m *modem) execTimeout(cmd string, timeout time.Duration) (string, error) {
+func (m *modem) writeCmd(cmd []byte) {
 	m.flushInput()
 	if debugging(debugCmd) {
-		print("    [-->] ", cmd, "\r\n")
+		print("    [-->] ", string(cmd), "\r\n")
 	}
-	m.writeString(cmd)
-	m.writeString("\r\n")
+	m.uart.Write(cmd)
+	m.uart.Write([]byte("\r\n"))
+}
+
+func (m *modem) run(cmd []byte, timeout time.Duration) ([]byte, error) {
+	m.writeCmd(cmd)
 	return m.waitResult(time.Now().Add(timeout))
 }
 
-// execInt sends a command and parses the response as an integer.
-func (m *modem) execInt(cmd string) (int, error) {
-	res, err := m.exec(cmd)
+// exec sends prefix and args, see cmd, and returns the response data.
+func (m *modem) exec(prefix string, args ...int) (string, error) {
+	return m.execTimeout(m.timeout, prefix, args...)
+}
+
+func (m *modem) execTimeout(timeout time.Duration, prefix string, args ...int) (string, error) {
+	res, err := m.run(m.cmd(prefix, args...), timeout)
+	return string(res), err
+}
+
+// execInt sends prefix and args and parses the response as an integer.
+func (m *modem) execInt(prefix string, args ...int) (int, error) {
+	res, err := m.run(m.cmd(prefix, args...), m.timeout)
 	if err != nil {
 		return 0, err
 	}
-	n, err := strconv.Atoi(res)
-	if err != nil {
+	n, ok := parseInt(res)
+	if !ok {
 		return 0, errModemParse
 	}
 	return n, nil
 }
 
-// execSend sends a command followed by raw payload bytes and waits for OK.
-func (m *modem) execSend(cmd string, payload []byte) error {
-	m.flushInput()
-	if debugging(debugCmd) {
-		print("    [-->] ", cmd, ", len(payload): ", len(payload), "\r\n")
+// parseInt parses a decimal int. Unlike strconv.Atoi it takes a byte slice.
+func parseInt(b []byte) (int, bool) {
+	neg := len(b) > 0 && b[0] == '-'
+	if neg {
+		b = b[1:]
 	}
-	m.writeString(cmd)
-	m.writeString("\r\n")
-	m.uart.Write(payload)
+	// Nine digits cannot overflow a 32-bit int.
+	if len(b) == 0 || len(b) > 9 {
+		return 0, false
+	}
+	n := 0
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	if neg {
+		n = -n
+	}
+	return n, true
+}
+
+// execSend sends cmd followed by raw payload bytes and waits for OK.
+func (m *modem) execSend(cmd []byte, payloads ...[]byte) error {
+	m.writeCmd(cmd)
+	for _, p := range payloads {
+		m.uart.Write(p)
+	}
 	_, err := m.waitResult(time.Now().Add(m.timeout))
 	return err
 }
 
-// execSized sends a command whose response carries binary data in the form
+// execSized sends cmd whose response carries binary data in the form
 // "+CMD:<len>|<len bytes>". The bytes are stored in dst. Returns the count.
-func (m *modem) execSized(cmd string, dst []byte) (int, error) {
-	m.flushInput()
-	if debugging(debugCmd) {
-		print("    [-->] ", cmd, "\r\n")
-	}
-	m.writeString(cmd)
-	m.writeString("\r\n")
+func (m *modem) execSized(cmd []byte, dst []byte) (int, error) {
+	m.writeCmd(cmd)
 	deadline := time.Now().Add(m.timeout)
 
 	// Find the prompt. A bare ERROR line can arrive instead.
@@ -185,7 +224,7 @@ func (m *modem) execSized(cmd string, dst []byte) (int, error) {
 			if err != nil {
 				return 0, err
 			}
-			if "E"+line == tokenError {
+			if string(line) == tokenError[1:] {
 				return 0, errModemError
 			}
 			return 0, errModemParse
