@@ -1,7 +1,7 @@
 // This example is the webstatic example using the heapless httphi router
 // from github.com/soypat/lneto instead of "net/http".
 
-//go:build ninafw || wioterminal
+//go:build ninafw || wioterminal || arduino_uno_r4_wifi
 
 package main
 
