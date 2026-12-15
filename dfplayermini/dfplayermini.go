@@ -99,7 +99,7 @@ const (
 	PlaybackSourceUSB = 0x01
 	PlaybackSourceSD  = 0x02
 
-	delayOnWrite          = time.Millisecond * 80 // 10 bytes @ 9600 kbps -> ~77.33ms transfer time
+	delayOnWrite          = time.Millisecond * 80
 	defaultReadTimeout    = time.Millisecond * 500
 	defaultStorageTimeout = time.Second * 3
 
@@ -158,14 +158,14 @@ func (d *Device) SetDebugLevel(level uint) {
 // PlayNextTrack plays the next track in the internal track list.
 func (d *Device) PlayNextTrack() {
 	d.tx[FrameCommandOffset] = PlayNextTrack
-	d.setUInt16(FrameParamMSBOffset, 1)
+	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
 // PlayPreviousTrack plays the previous track in the internal track list.
 func (d *Device) PlayPreviousTrack() {
 	d.tx[FrameCommandOffset] = PlayPreviousTrack
-	d.setUInt16(FrameParamMSBOffset, 1)
+	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
@@ -178,15 +178,17 @@ func (d *Device) PlayRootTrack(track uint16) {
 
 // PlayFolderTrack plays a track (1 to 255) in a numbered folder (1 to 99).
 func (d *Device) PlayFolderTrack(folder, track uint8) {
-	d.tx[FrameCommandOffset] = PlayFolderTrack
-	d.tx[FrameParamMSBOffset] = folder
-	d.tx[FrameParamLSBOffset] = track
-	d.write()
+	if folder >= 1 && folder <= 99 && track >= 1 {
+		d.tx[FrameCommandOffset] = PlayFolderTrack
+		d.tx[FrameParamMSBOffset] = folder
+		d.tx[FrameParamLSBOffset] = track
+		d.write()
+	}
 }
 
-// Play3KFolderTrack plays a track (1 to 3000) in a numbered folder (1 to 99).
+// Play3KFolderTrack plays a track (1 to 3000) in a numbered folder (1 to 15).
 func (d *Device) Play3KFolderTrack(folder uint8, track uint16) bool {
-	if folder <= 15 {
+	if folder >= 1 && folder <= 15 && track >= 1 && track <= 3000 {
 		param := (uint16(folder) << 12) | (track & 0xfff)
 		d.tx[FrameCommandOffset] = PlayTrack3K
 		d.setUInt16(FrameParamMSBOffset, param)
@@ -224,8 +226,11 @@ func (d *Device) Stop() {
 	d.write()
 }
 
-// SetVolume sets the playback volume (0 to 31).
+// SetVolume sets the playback volume (0 to 30).
 func (d *Device) SetVolume(vol uint8) {
+	if vol > 30 {
+		vol = 30
+	}
 	d.tx[FrameCommandOffset] = Volume
 	d.setUInt16(FrameParamMSBOffset, uint16(vol))
 	d.write()
@@ -250,14 +255,14 @@ func (d *Device) SetAmplificationGain(enable bool, gain uint8) bool {
 // VolumeUp increments the volume by one step.
 func (d *Device) VolumeUp() {
 	d.tx[FrameCommandOffset] = VolumeUp
-	d.setUInt16(FrameParamMSBOffset, 1)
+	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
 // VolumeDown decrements the volume by one step.
 func (d *Device) VolumeDown() {
 	d.tx[FrameCommandOffset] = VolumeDown
-	d.setUInt16(FrameParamMSBOffset, 1)
+	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
@@ -288,7 +293,7 @@ func (d *Device) SelectPlaybackSource(src uint8) {
 // Sleep enters sleep mode.
 func (d *Device) Sleep() {
 	d.tx[FrameCommandOffset] = SleepMode
-	d.setUInt16(FrameParamMSBOffset, 1)
+	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
@@ -302,14 +307,14 @@ func (d *Device) Reset() {
 // Resume resumes paused playback.
 func (d *Device) Resume() {
 	d.tx[FrameCommandOffset] = ResumePlayback
-	d.setUInt16(FrameParamMSBOffset, 1)
+	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
 // Pause pauses playback.
 func (d *Device) Pause() {
 	d.tx[FrameCommandOffset] = Pause
-	d.setUInt16(FrameParamMSBOffset, 1)
+	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
@@ -327,11 +332,13 @@ func (d *Device) StopRepeatPlayback() {
 	d.write()
 }
 
-// RepeatFolder repeats playback of a numbered folder.
-func (d *Device) RepeatFolder(folder uint16) {
-	d.tx[FrameCommandOffset] = RepeatFolder
-	d.setUInt16(FrameParamMSBOffset, folder)
-	d.write()
+// RepeatFolder repeats playback of a numbered folder (1 to 99).
+func (d *Device) RepeatFolder(folder uint8) {
+	if folder >= 1 && folder <= 99 {
+		d.tx[FrameCommandOffset] = RepeatFolder
+		d.setUInt16(FrameParamMSBOffset, uint16(folder))
+		d.write()
+	}
 }
 
 // RandomPlaybackAll starts random playback across all tracks on the storage device.
@@ -495,7 +502,8 @@ func (d *Device) BuildFolderPlaylist() (map[uint8]uint16, uint16) {
 	return pl, total
 }
 
-// CheckTrackStatus polls QueryStatus and returns the current playback or media state.
+// CheckTrackStatus polls QueryStatus and returns TrackPlaying, TrackPaused, TrackStopped,
+// SdTrackFinished, UsbTrackFinished, MediaOut, ErrorTrackNotFound, or ErrorCondition.
 func (d *Device) CheckTrackStatus(trackPlaytimeIncrement, minTrackPlaybackTime time.Duration) uint {
 	cmd, param, ok := d.QueryStatus()
 	if ok {
@@ -508,8 +516,17 @@ func (d *Device) CheckTrackStatus(trackPlaytimeIncrement, minTrackPlaybackTime t
 		case MediaOut:
 			return MediaOut
 
+		case UsbTrackFinished:
+			if d.trackRuntime >= minTrackPlaybackTime {
+				if d.debug > 0 {
+					println("USB track finished playing:", param)
+				}
+				d.trackRuntime = 0
+				return UsbTrackFinished
+			}
+
 		case SdTrackFinished:
-			if d.trackRuntime > minTrackPlaybackTime {
+			if d.trackRuntime >= minTrackPlaybackTime {
 				if d.debug > 0 {
 					println("SD card track finished playing:", param)
 				}
@@ -518,10 +535,15 @@ func (d *Device) CheckTrackStatus(trackPlaytimeIncrement, minTrackPlaybackTime t
 			}
 
 		case GetStatus:
-			if (param & 0x00FF) == TrackPlaying {
+			switch param & 0x00FF {
+			case TrackPlaying:
 				d.trackRuntime = d.trackRuntime + trackPlaytimeIncrement
 				time.Sleep(trackPlaytimeIncrement)
 				return TrackPlaying
+			case TrackStopped:
+				return TrackStopped
+			case TrackPaused:
+				return TrackPaused
 			}
 		}
 	} else {
@@ -782,15 +804,17 @@ func (d *Device) decodeResponse() {
 	case SdTrackFinished:
 		println(">> SD card track finished playing")
 	case QueryStorage:
-		switch param {
+		switch param & 0x07 {
 		case 0x01:
 			println(">> USB flash drive online")
 		case 0x02:
 			println(">> SD card online")
 		case 0x03:
-			println(">> PC online")
-		case 0x04:
 			println(">> USB flash drive + SD card online")
+		case 0x04:
+			println(">> PC online")
+		case 0x07:
+			println(">> USB flash drive + SD card + PC online")
 		}
 	default:
 		println(">> Unexpected command:", d.rx[FrameCommandOffset])
