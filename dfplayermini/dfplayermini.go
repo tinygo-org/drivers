@@ -99,7 +99,9 @@ const (
 	PlaybackSourceUSB = 0x01
 	PlaybackSourceSD  = 0x02
 
-	delayOnWrite = time.Millisecond * 80 // 10 bytes @ 9600 kbps -> ~77.33ms transfer time
+	delayOnWrite          = time.Millisecond * 80 // 10 bytes @ 9600 kbps -> ~77.33ms transfer time
+	defaultReadTimeout    = time.Millisecond * 500
+	defaultStorageTimeout = time.Second * 3
 
 	DebugQuiet  = 0
 	DebugLevel1 = 1
@@ -121,6 +123,7 @@ type Device struct {
 	debug            uint
 	statusErrorCount int64
 	minDelayOnWrite  time.Duration
+	readTimeout      time.Duration
 	trackRuntime     time.Duration
 }
 
@@ -134,6 +137,7 @@ func New(port SerialPort, dbg uint) Device {
 // Init initializes internal data structures.
 func (d *Device) Init(port SerialPort, dbg uint) {
 	d.minDelayOnWrite = delayOnWrite
+	d.readTimeout = defaultReadTimeout
 	d.debug = dbg
 	d.port = port
 	d.tx[FrameStartByteOffset] = StartByte
@@ -529,13 +533,20 @@ func (d *Device) CheckTrackStatus(trackPlaytimeIncrement, minTrackPlaybackTime t
 	return ErrorCondition
 }
 
-// WaitStorageReady waits until online storage is reported after a reset.
-func (d *Device) WaitStorageReady() {
+// WaitStorageReady waits up to timeout for online storage to be reported after a reset.
+func (d *Device) WaitStorageReady(timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = defaultStorageTimeout
+	}
+	deadline := time.Now().Add(timeout)
 	d.Discard()
 	for {
 		_, ok := d.GetOnlineStorage()
 		if ok {
-			return
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
 		}
 		time.Sleep(time.Millisecond * 100)
 	}
@@ -545,118 +556,108 @@ func (d *Device) query(cmd, msb, lsb uint8) (uint8, uint16, bool) {
 	d.tx[FrameCommandOffset] = cmd
 	d.tx[FrameParamMSBOffset] = msb
 	d.tx[FrameParamLSBOffset] = lsb
-	d.write()
+	if err := d.write(); err != nil {
+		return 0, 0, false
+	}
 
-	respCmd, param, valid := d.readMp3Response()
-
+	respCmd, param, valid := d.readMp3Response(time.Now().Add(d.readTimeout))
 	if valid {
-		return respCmd, param, valid
+		return respCmd, param, true
 	}
 	return 0, 0, false
 }
 
-func (d *Device) write() {
+func (d *Device) write() error {
 	sum := d.computeChecksum(d.tx[:])
 	d.setUInt16(FrameChecksumMSBOffset, sum)
 	if d.debug >= 2 {
 		printHex("tx: ", d.tx[:])
 	}
-	d.port.Write(d.tx[:])
+	_, err := d.port.Write(d.tx[:])
+	if err != nil {
+		if d.debug > 0 {
+			println("tx err:", err.Error())
+		}
+		return err
+	}
 	time.Sleep(d.minDelayOnWrite)
+	return nil
 }
 
 // readMp3Response reads a frame byte by byte for TinyGo UART compatibility.
-func (d *Device) readMp3Response() (uint8, uint16, bool) {
+func (d *Device) readMp3Response(deadline time.Time) (uint8, uint16, bool) {
 	for i := range d.rx {
 		d.rx[i] = 0
 	}
 	byteCount := 0
-	for ; byteCount < FrameSize; byteCount++ {
-		_, err := d.port.Read(d.tempRx[:])
+	for byteCount < FrameSize {
+		if time.Now().After(deadline) {
+			return 0, 0, false
+		}
+		n, err := d.port.Read(d.tempRx[:])
 		if err != nil {
 			if d.debug > 0 {
 				println("rx err:", err.Error())
 			}
 			return 0, 0, false
 		}
-		d.rx[byteCount] = d.tempRx[0]
+		if n == 0 {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		b := d.tempRx[0]
+		switch byteCount {
+		case FrameStartByteOffset:
+			if b != StartByte {
+				continue
+			}
+		case FrameVersionOffset:
+			if b != Version {
+				if b == StartByte {
+					d.rx[0] = StartByte
+					byteCount = 1
+				} else {
+					byteCount = 0
+				}
+				continue
+			}
+		case FrameLengthOffset:
+			if b != Length {
+				if b == StartByte {
+					d.rx[0] = StartByte
+					byteCount = 1
+				} else {
+					byteCount = 0
+				}
+				continue
+			}
+		}
+		d.rx[byteCount] = b
+		byteCount++
 	}
 
-	if !d.isRxBufferEmpty() && byteCount == FrameSize {
-		if d.debug >= 2 {
-			printHex("rx: ", d.rx[:])
+	if d.debug >= 2 {
+		printHex("rx: ", d.rx[:])
+	}
+	if d.validateChecksum() {
+		if d.debug > DebugQuiet {
+			d.decodeResponse()
 		}
-		if d.validateChecksum() {
-			if d.debug > DebugQuiet {
-				d.decodeResponse()
-			}
-			return d.rx[FrameCommandOffset], d.getUInt16(FrameParamMSBOffset), true
-		} else {
-			if d.debug > 0 {
-				printHex("bad checksum rx: ", d.rx[:])
-			}
-		}
+		return d.rx[FrameCommandOffset], d.getUInt16(FrameParamMSBOffset), true
+	}
+	if d.debug > 0 {
+		printHex("bad checksum rx: ", d.rx[:])
 	}
 
 	return 0, 0, false
 }
 
-// Determines if the received buffer only contains 'zero' bytes
-func (d *Device) isRxBufferEmpty() bool {
-	for _, v := range d.rx {
-		if v != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// Computes a checksum derived from the received data and compares it to the checksum computed by the MP3 player.
-// Return 'true' when both checksums match. Note that the MP3 player can return 'shifted' bytes in responses (bug?).
-// This function attempts to re-organize a 'shifted' response into a proper one before validation.
 func (d *Device) validateChecksum() bool {
-	if d.rx[FrameStartByteOffset] != StartByte || d.rx[FrameVersionOffset] != Version || d.rx[FrameLengthOffset] != Length || d.rx[FrameEndByteOffset] != EndByte {
-		var frameSb bool
-		var frameVer bool
-		var frameLen bool
-		var frameEb bool
-		var posSB int
-		var v byte
-		var idx int
-		for idx, v = range d.rx {
-			switch v {
-			case StartByte:
-				posSB = idx
-				frameSb = true
-			case Version:
-				frameVer = true
-			case Length:
-				frameLen = true
-			case EndByte:
-				frameEb = true
-			}
-		}
-		if frameSb && frameVer && frameLen && frameEb {
-			if d.debug >= 2 {
-				printHex("shifting rx frame: ", d.rx[:])
-			}
-			var newRx [FrameSize]byte
-			newRxIdx := 0
-			for i := posSB; i < FrameSize; i++ {
-				newRx[newRxIdx] = d.rx[i]
-				newRxIdx++
-			}
-			if posSB > 0 {
-				for i := 0; i < posSB; i++ {
-					newRx[newRxIdx] = d.rx[i]
-					newRxIdx++
-				}
-			}
-			d.rx = newRx
-			if d.debug >= 2 {
-				printHex("shifted rx frame: ", d.rx[:])
-			}
-		}
+	if d.rx[FrameStartByteOffset] != StartByte ||
+		d.rx[FrameVersionOffset] != Version ||
+		d.rx[FrameLengthOffset] != Length ||
+		d.rx[FrameEndByteOffset] != EndByte {
+		return false
 	}
 
 	csum := d.computeChecksum(d.rx[:])
