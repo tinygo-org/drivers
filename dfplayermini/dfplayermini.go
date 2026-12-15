@@ -387,16 +387,12 @@ func (d *Device) QueryStatus() (uint8, uint16, bool) {
 
 // GetOnlineStorage returns the online storage bitmask.
 func (d *Device) GetOnlineStorage() (uint16, bool) {
-	_, result, ok := d.query(QueryStorage, 0, 0)
-	if ok {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(QueryStorage, 0, 0)
 }
 
 // GetVolume returns the current volume setting.
 func (d *Device) GetVolume() (uint8, bool) {
-	_, result, ok := d.query(GetVolume, 0, 0)
+	result, ok := d.queryExpected(GetVolume, 0, 0)
 	if ok {
 		return uint8(result), true
 	}
@@ -405,7 +401,7 @@ func (d *Device) GetVolume() (uint8, bool) {
 
 // GetEQ returns the current equalizer setting.
 func (d *Device) GetEQ() (uint8, bool) {
-	_, result, ok := d.query(GetEq, 0, 0)
+	result, ok := d.queryExpected(GetEq, 0, 0)
 	if ok {
 		return uint8(result), true
 	}
@@ -414,65 +410,37 @@ func (d *Device) GetEQ() (uint8, bool) {
 
 // GetVersion returns the module firmware version.
 func (d *Device) GetVersion() (uint16, bool) {
-	_, result, ok := d.query(GetVersion, 0, 0)
-	if ok {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(GetVersion, 0, 0)
 }
 
 // GetUSBTrackCount returns the total track count on the USB drive.
 func (d *Device) GetUSBTrackCount() (uint16, bool) {
-	_, result, ok := d.query(GetUsbRootTrackCount, 0, 0)
-	if ok {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(GetUsbRootTrackCount, 0, 0)
 }
 
 // GetSDTrackCount returns the total track count on the SD card.
 func (d *Device) GetSDTrackCount() (uint16, bool) {
-	_, result, ok := d.query(GetSdRootTrackCount, 0, 0)
-	if ok {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(GetSdRootTrackCount, 0, 0)
 }
 
 // GetCurrentUSBTrack returns the physical index of the current USB track.
 func (d *Device) GetCurrentUSBTrack() (uint16, bool) {
-	_, result, ok := d.query(GetCurrentUsbTrackCount, 0, 0)
-	if ok {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(GetCurrentUsbTrackCount, 0, 0)
 }
 
 // GetCurrentSDTrack returns the physical index of the current SD card track.
 func (d *Device) GetCurrentSDTrack() (uint16, bool) {
-	_, result, ok := d.query(GetCurrentSdTrack, 0, 0)
-	if ok {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(GetCurrentSdTrack, 0, 0)
 }
 
 // GetFolderTrackCount returns the number of tracks in a numbered folder (1 to 99).
 func (d *Device) GetFolderTrackCount(folder uint8) (uint16, bool) {
-	cmd, result, ok := d.query(GetFolderTrackCount, 0, folder)
-	if ok && cmd != ErrorCondition {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(GetFolderTrackCount, 0, folder)
 }
 
 // GetFolderCount returns the number of root folders on the current storage device.
 func (d *Device) GetFolderCount() (uint16, bool) {
-	_, result, ok := d.query(GetFolderCount, 0, 0)
-	if ok {
-		return result, true
-	}
-	return 0, false
+	return d.queryExpected(GetFolderCount, 0, 0)
 }
 
 // Discard drains any pending unread bytes from the serial port.
@@ -587,6 +555,31 @@ func (d *Device) query(cmd, msb, lsb uint8) (uint8, uint16, bool) {
 		return respCmd, param, true
 	}
 	return 0, 0, false
+}
+
+// queryExpected skips unsolicited async frames until the expected response,
+// an error frame, or the overall readTimeout is reached.
+func (d *Device) queryExpected(cmd, msb, lsb uint8) (uint16, bool) {
+	d.tx[FrameCommandOffset] = cmd
+	d.tx[FrameParamMSBOffset] = msb
+	d.tx[FrameParamLSBOffset] = lsb
+	if err := d.write(); err != nil {
+		return 0, false
+	}
+
+	deadline := time.Now().Add(d.readTimeout)
+	for {
+		respCmd, param, valid := d.readMp3Response(deadline)
+		if !valid {
+			return 0, false
+		}
+		if respCmd == cmd {
+			return param, true
+		}
+		if respCmd == ErrorCondition {
+			return 0, false
+		}
+	}
 }
 
 func (d *Device) write() error {
