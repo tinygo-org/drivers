@@ -1,15 +1,10 @@
-package DFPlayerMini
-
-// Package DFPlayerMini provides a driver for the MP3 player by DFRobot
+// Package dfplayermini provides a driver for the DFRobot DFPlayer Mini MP3 player.
 //
-// Author: Fabien Royer
-//
-// Datasheet:
+// Datasheet
 // https://github.com/DFRobot/DFRobotDFPlayerMini/blob/master/doc/FN-M16P%2BEmbedded%2BMP3%2BAudio%2BModule%2BDatasheet.pdf
+package dfplayermini // import "tinygo.org/x/drivers/dfplayermini"
 
 import (
-	"fmt"
-	"strings"
 	"time"
 )
 
@@ -98,8 +93,8 @@ const (
 	GetCurrentUsbTrackCount = 0x4B
 	GetCurrentSdTrack       = 0x4C
 
-	GetFolderTrakCount = 0x4E
-	GetFolderCount     = 0x4F
+	GetFolderTrackCount = 0x4E
+	GetFolderCount      = 0x4F
 
 	PlaybackSourceUSB = 0x01
 	PlaybackSourceSD  = 0x02
@@ -111,40 +106,36 @@ const (
 	DebugLevel2 = 2
 )
 
-// SerialPort abstracts the actual interface to a generic serial port
+// SerialPort abstracts a serial connection to the module.
 type SerialPort interface {
 	Read(p []byte) (n int, err error)
 	Write(p []byte) (n int, err error)
 }
 
-// Wraps the DF Player Mini functions
+// Device wraps a connection to a DFPlayer Mini module.
 type Device struct {
-	rx                  []byte
-	tx                  []byte
-	tempRx              []byte
-	port                SerialPort
-	debug               uint
-	statusErrorCount    int64
-	minDelayOnWrite     time.Duration
-	trackRuntime        time.Duration
-	maxTestTrackRuntime time.Duration
+	rx               [FrameSize]byte
+	tx               [FrameSize]byte
+	tempRx           [1]byte
+	port             SerialPort
+	debug            uint
+	statusErrorCount int64
+	minDelayOnWrite  time.Duration
+	trackRuntime     time.Duration
 }
 
-// Creates and initializes a new DF Player Mini
+// New creates and initializes a DFPlayer Mini device.
 func New(port SerialPort, dbg uint) Device {
 	dev := Device{}
 	dev.Init(port, dbg)
 	return dev
 }
 
-// Initializes internal data structures
+// Init initializes internal data structures.
 func (d *Device) Init(port SerialPort, dbg uint) {
 	d.minDelayOnWrite = delayOnWrite
 	d.debug = dbg
 	d.port = port
-	d.rx = make([]byte, FrameSize)
-	d.tempRx = make([]byte, 1)
-	d.tx = make([]byte, FrameSize)
 	d.tx[FrameStartByteOffset] = StartByte
 	d.tx[FrameVersionOffset] = Version
 	d.tx[FrameLengthOffset] = Length
@@ -160,28 +151,28 @@ func (d *Device) SetDebugLevel(level uint) {
 	d.debug = level
 }
 
-// Play the next track in the global track list maintained internally by the MP3 player
+// PlayNextTrack plays the next track in the internal track list.
 func (d *Device) PlayNextTrack() {
 	d.tx[FrameCommandOffset] = PlayNextTrack
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Play the previous track in the global track list maintained internally by the MP3 player
+// PlayPreviousTrack plays the previous track in the internal track list.
 func (d *Device) PlayPreviousTrack() {
 	d.tx[FrameCommandOffset] = PlayPreviousTrack
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Play a track (1-3000) located at the root of the storage source
+// PlayRootTrack plays a track (1 to 3000) in the root directory.
 func (d *Device) PlayRootTrack(track uint16) {
 	d.tx[FrameCommandOffset] = PlayRootTrack
 	d.setUInt16(FrameParamMSBOffset, track)
 	d.write()
 }
 
-// Play a track (1-255) located within a folder (01-99)
+// PlayFolderTrack plays a track (1 to 255) in a numbered folder (1 to 99).
 func (d *Device) PlayFolderTrack(folder, track uint8) {
 	d.tx[FrameCommandOffset] = PlayFolderTrack
 	d.tx[FrameParamMSBOffset] = folder
@@ -189,7 +180,7 @@ func (d *Device) PlayFolderTrack(folder, track uint8) {
 	d.write()
 }
 
-// Play a track (1-3000) located within a folder (01-99)
+// Play3KFolderTrack plays a track (1 to 3000) in a numbered folder (1 to 99).
 func (d *Device) Play3KFolderTrack(folder uint8, track uint16) bool {
 	if folder <= 15 {
 		param := (uint16(folder) << 12) | (track & 0xfff)
@@ -201,42 +192,42 @@ func (d *Device) Play3KFolderTrack(folder uint8, track uint16) bool {
 	return false
 }
 
-// Play a track (1-3000) located within the 'mp3' folder
+// PlayMP3FolderTrack plays a track (1 to 3000) in the mp3 folder.
 func (d *Device) PlayMP3FolderTrack(track uint16) {
 	d.tx[FrameCommandOffset] = PlayMp3Folder
 	d.setUInt16(FrameParamMSBOffset, track)
 	d.write()
 }
 
-// Play a track (1-3000) located within the 'advert' folder
+// PlayAdvertFolder plays an advertisement track (1 to 3000) in the advert folder.
 func (d *Device) PlayAdvertFolder(track uint16) {
 	d.tx[FrameCommandOffset] = PlayAdvert
 	d.setUInt16(FrameParamMSBOffset, track)
 	d.write()
 }
 
-// Stop the currently playing advert track
+// StopAdvert stops the active advertisement and resumes the interrupted track.
 func (d *Device) StopAdvert() {
 	d.tx[FrameCommandOffset] = StopAdvert
 	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
-// Stop all playback
+// Stop stops all playback.
 func (d *Device) Stop() {
 	d.tx[FrameCommandOffset] = Stop
 	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
-// Set the volume (0-31)
+// SetVolume sets the playback volume (0 to 31).
 func (d *Device) SetVolume(vol uint8) {
 	d.tx[FrameCommandOffset] = Volume
 	d.setUInt16(FrameParamMSBOffset, uint16(vol))
 	d.write()
 }
 
-// Set the amplification gain when using DAC
+// SetAmplificationGain configures amplification gain (0 to 31).
 func (d *Device) SetAmplificationGain(enable bool, gain uint8) bool {
 	if gain <= 31 {
 		d.tx[FrameCommandOffset] = AmplificationGain
@@ -252,21 +243,21 @@ func (d *Device) SetAmplificationGain(enable bool, gain uint8) bool {
 	return false
 }
 
-// Increment the volume
+// VolumeUp increments the volume by one step.
 func (d *Device) VolumeUp() {
 	d.tx[FrameCommandOffset] = VolumeUp
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Decrement the volume
+// VolumeDown decrements the volume by one step.
 func (d *Device) VolumeDown() {
 	d.tx[FrameCommandOffset] = VolumeDown
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Set the equalizer to a specific envelope (0-5)
+// SetEQ sets the equalizer mode (0 to 5).
 func (d *Device) SetEQ(eq uint8) {
 	if eq <= 5 {
 		d.tx[FrameCommandOffset] = Eq
@@ -275,14 +266,14 @@ func (d *Device) SetEQ(eq uint8) {
 	}
 }
 
-// Play a track in a loop
+// LoopTrack plays a single track repeatedly.
 func (d *Device) LoopTrack(track uint16) {
 	d.tx[FrameCommandOffset] = PlaybackMode
 	d.setUInt16(FrameParamMSBOffset, track)
 	d.write()
 }
 
-// Specify which data source should be used by the player (USB storage or SD card)
+// SelectPlaybackSource selects the active storage device and waits 200ms per FN-M16P section 3.6.4 page 11.
 func (d *Device) SelectPlaybackSource(src uint8) {
 	d.tx[FrameCommandOffset] = PlaybackSource
 	d.setUInt16(FrameParamMSBOffset, uint16(src))
@@ -290,94 +281,91 @@ func (d *Device) SelectPlaybackSource(src uint8) {
 	time.Sleep(time.Millisecond * 200)
 }
 
-// Enter sleep mode
+// Sleep enters sleep mode.
 func (d *Device) Sleep() {
 	d.tx[FrameCommandOffset] = SleepMode
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Player reset
+// Reset resets the player module.
 func (d *Device) Reset() {
 	d.tx[FrameCommandOffset] = Reset
 	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
-// Resume playback
+// Resume resumes paused playback.
 func (d *Device) Resume() {
 	d.tx[FrameCommandOffset] = ResumePlayback
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Pause playback
+// Pause pauses playback.
 func (d *Device) Pause() {
 	d.tx[FrameCommandOffset] = Pause
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Repeat playback indefinitely
+// StartRepeatPlayback enables repeat playback across all tracks.
 func (d *Device) StartRepeatPlayback() {
 	d.tx[FrameCommandOffset] = RepeatPlay
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Stop repeating playback
+// StopRepeatPlayback disables repeat playback across all tracks.
 func (d *Device) StopRepeatPlayback() {
 	d.tx[FrameCommandOffset] = RepeatPlay
 	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
-// Repeat playback of a specific folder
+// RepeatFolder repeats playback of a numbered folder.
 func (d *Device) RepeatFolder(folder uint16) {
 	d.tx[FrameCommandOffset] = RepeatFolder
 	d.setUInt16(FrameParamMSBOffset, folder)
 	d.write()
 }
 
-// Random playback across all tracks available
+// RandomPlaybackAll starts random playback across all tracks on the storage device.
 func (d *Device) RandomPlaybackAll() {
 	d.tx[FrameCommandOffset] = PlayRandomAll
 	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
-// Repeat the current track
+// StartRepeatCurrentTrack repeats the currently playing track.
 func (d *Device) StartRepeatCurrentTrack() {
 	d.tx[FrameCommandOffset] = RepeatCurrent
 	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
-// Stop repeating the current track
+// StopRepeatCurrentTrack stops repeating the current track.
 func (d *Device) StopRepeatCurrentTrack() {
 	d.tx[FrameCommandOffset] = RepeatCurrent
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Enable the DAC output to an amplifier
+// StartDAC enables the DAC output.
 func (d *Device) StartDAC() {
 	d.tx[FrameCommandOffset] = DAC
 	d.setUInt16(FrameParamMSBOffset, 0)
 	d.write()
 }
 
-// Stop the DAC output to an amplifier
+// StopDAC disables the DAC output (high impedance).
 func (d *Device) StopDAC() {
 	d.tx[FrameCommandOffset] = DAC
 	d.setUInt16(FrameParamMSBOffset, 1)
 	d.write()
 }
 
-// Query the status of the player (playing, stopped, media removed, etc.)
-// uint8: status type identifier (a.k.a command)
-// uint16: MSB and LSB parameter bytes
-// bool: success or failure querying status
+// QueryStatus queries the module status and returns the response command, parameter, and ok flag.
 func (d *Device) QueryStatus() (uint8, uint16, bool) {
 	cmd, result, ok := d.query(GetStatus, 0, 0)
 	if ok {
@@ -386,7 +374,7 @@ func (d *Device) QueryStatus() (uint8, uint16, bool) {
 	return 0, 0, false
 }
 
-// Get the online storage type
+// GetOnlineStorage returns the online storage bitmask.
 func (d *Device) GetOnlineStorage() (uint16, bool) {
 	_, result, ok := d.query(QueryStorage, 0, 0)
 	if ok {
@@ -395,7 +383,7 @@ func (d *Device) GetOnlineStorage() (uint16, bool) {
 	return 0, false
 }
 
-// Get the volume value
+// GetVolume returns the current volume setting.
 func (d *Device) GetVolume() (uint8, bool) {
 	_, result, ok := d.query(GetVolume, 0, 0)
 	if ok {
@@ -404,7 +392,7 @@ func (d *Device) GetVolume() (uint8, bool) {
 	return 0, false
 }
 
-// Get the equalizer setting
+// GetEQ returns the current equalizer setting.
 func (d *Device) GetEQ() (uint8, bool) {
 	_, result, ok := d.query(GetEq, 0, 0)
 	if ok {
@@ -413,7 +401,7 @@ func (d *Device) GetEQ() (uint8, bool) {
 	return 0, false
 }
 
-// Get the version of the MP3 player module
+// GetVersion returns the module firmware version.
 func (d *Device) GetVersion() (uint16, bool) {
 	_, result, ok := d.query(GetVersion, 0, 0)
 	if ok {
@@ -422,7 +410,7 @@ func (d *Device) GetVersion() (uint16, bool) {
 	return 0, false
 }
 
-// Get the total track count in the USB storage
+// GetUSBTrackCount returns the total track count on the USB drive.
 func (d *Device) GetUSBTrackCount() (uint16, bool) {
 	_, result, ok := d.query(GetUsbRootTrackCount, 0, 0)
 	if ok {
@@ -431,7 +419,7 @@ func (d *Device) GetUSBTrackCount() (uint16, bool) {
 	return 0, false
 }
 
-// Get the total track count in the SD card storage
+// GetSDTrackCount returns the total track count on the SD card.
 func (d *Device) GetSDTrackCount() (uint16, bool) {
 	_, result, ok := d.query(GetSdRootTrackCount, 0, 0)
 	if ok {
@@ -440,9 +428,8 @@ func (d *Device) GetSDTrackCount() (uint16, bool) {
 	return 0, false
 }
 
-// Get the current internal track number being played from the USB storage
-// Note: the track numbers being returned are internal to the MP3 player's track list.
-func (d *Device) GetCurrentUSBtrack() (uint16, bool) {
+// GetCurrentUSBTrack returns the physical index of the current USB track.
+func (d *Device) GetCurrentUSBTrack() (uint16, bool) {
 	_, result, ok := d.query(GetCurrentUsbTrackCount, 0, 0)
 	if ok {
 		return result, true
@@ -450,9 +437,8 @@ func (d *Device) GetCurrentUSBtrack() (uint16, bool) {
 	return 0, false
 }
 
-// Get the current internal track number being played from the SD card storage
-// Note: the track numbers  being returned are internal to the MP3 player's track list.
-func (d *Device) GetCurrentSDtrack() (uint16, bool) {
+// GetCurrentSDTrack returns the physical index of the current SD card track.
+func (d *Device) GetCurrentSDTrack() (uint16, bool) {
 	_, result, ok := d.query(GetCurrentSdTrack, 0, 0)
 	if ok {
 		return result, true
@@ -460,17 +446,16 @@ func (d *Device) GetCurrentSDtrack() (uint16, bool) {
 	return 0, false
 }
 
-// Get the track count within a folder (1-99)
+// GetFolderTrackCount returns the number of tracks in a numbered folder (1 to 99).
 func (d *Device) GetFolderTrackCount(folder uint8) (uint16, bool) {
-	cmd, result, ok := d.query(GetFolderTrakCount, 0, folder)
+	cmd, result, ok := d.query(GetFolderTrackCount, 0, folder)
 	if ok && cmd != ErrorCondition {
 		return result, true
 	}
 	return 0, false
 }
 
-// Get the folder count at the root of the storage device.
-// The total folder count include all numeric folders (01-99) and the 'mp3' and 'advert' folders
+// GetFolderCount returns the number of root folders on the current storage device.
 func (d *Device) GetFolderCount() (uint16, bool) {
 	_, result, ok := d.query(GetFolderCount, 0, 0)
 	if ok {
@@ -479,18 +464,17 @@ func (d *Device) GetFolderCount() (uint16, bool) {
 	return 0, false
 }
 
-// Discard any pending bytes waiting to be read
+// Discard drains any pending unread bytes from the serial port.
 func (d *Device) Discard() {
 	for {
-		n, err := d.port.Read(d.tempRx)
+		n, err := d.port.Read(d.tempRx[:])
 		if n == 0 || err != nil {
 			break
 		}
 	}
 }
 
-// Enumerate the root storage folders (01-99) and retrieve the track count within each one
-// Returns a map of folder -> track count
+// BuildFolderPlaylist enumerates folders 1 to 99 and returns a folder track count map and total track count.
 func (d *Device) BuildFolderPlaylist() (map[uint8]uint16, uint16) {
 	d.Discard()
 	var total uint16
@@ -507,12 +491,7 @@ func (d *Device) BuildFolderPlaylist() (map[uint8]uint16, uint16) {
 	return pl, total
 }
 
-// Check on the current playback status
-// Returns ErrorCondition in case a status query fails.
-// Returns ErrorTrackNotFound when a track or folder is not found.
-// Returns MediaOut when the storage is ejected.
-// Returns SdTrackFinished when a track complete playback
-// Return TrackPlaying when a track is in progress
+// CheckTrackStatus polls QueryStatus and returns the current playback or media state.
 func (d *Device) CheckTrackStatus(trackPlaytimeIncrement, minTrackPlaybackTime time.Duration) uint {
 	cmd, param, ok := d.QueryStatus()
 	if ok {
@@ -528,18 +507,15 @@ func (d *Device) CheckTrackStatus(trackPlaytimeIncrement, minTrackPlaybackTime t
 		case SdTrackFinished:
 			if d.trackRuntime > minTrackPlaybackTime {
 				if d.debug > 0 {
-					println(fmt.Sprintf("SD card track #%04d finished playing", param))
+					println("SD card track finished playing:", param)
 				}
-				d.trackRuntime = time.Duration(time.Second * 0)
+				d.trackRuntime = 0
 				return SdTrackFinished
 			}
 
 		case GetStatus:
 			if (param & 0x00FF) == TrackPlaying {
 				d.trackRuntime = d.trackRuntime + trackPlaytimeIncrement
-				if d.maxTestTrackRuntime > 0 && d.trackRuntime > d.maxTestTrackRuntime {
-					return SdTrackFinished
-				}
 				time.Sleep(trackPlaytimeIncrement)
 				return TrackPlaying
 			}
@@ -547,19 +523,13 @@ func (d *Device) CheckTrackStatus(trackPlaytimeIncrement, minTrackPlaybackTime t
 	} else {
 		d.statusErrorCount++
 		if d.debug > 0 {
-			println(fmt.Sprintf("QueryStatus() error count: %02d", d.statusErrorCount))
+			println("QueryStatus() error count:", d.statusErrorCount)
 		}
 	}
 	return ErrorCondition
 }
 
-// Set for a maximum track playback duration during tests
-func (d *Device) SetMaxTestTrackRuntime(max time.Duration) {
-	d.maxTestTrackRuntime = max
-	d.trackRuntime = 0
-}
-
-// Wait for the device to complete its initialization after a reset
+// WaitStorageReady waits until online storage is reported after a reset.
 func (d *Device) WaitStorageReady() {
 	d.Discard()
 	for {
@@ -571,12 +541,10 @@ func (d *Device) WaitStorageReady() {
 	}
 }
 
-// General function used to query the MP3 playwer
 func (d *Device) query(cmd, msb, lsb uint8) (uint8, uint16, bool) {
 	d.tx[FrameCommandOffset] = cmd
 	d.tx[FrameParamMSBOffset] = msb
 	d.tx[FrameParamLSBOffset] = lsb
-	d.computeChecksum(d.tx)
 	d.write()
 
 	respCmd, param, valid := d.readMp3Response()
@@ -587,29 +555,27 @@ func (d *Device) query(cmd, msb, lsb uint8) (uint8, uint16, bool) {
 	return 0, 0, false
 }
 
-// Internal function used to write data to the MP3 player's serial interface
 func (d *Device) write() {
-	sum := d.computeChecksum(d.tx)
+	sum := d.computeChecksum(d.tx[:])
 	d.setUInt16(FrameChecksumMSBOffset, sum)
 	if d.debug >= 2 {
-		println(fmt.Sprintf("tx: %02x", d.tx))
+		printHex("tx: ", d.tx[:])
 	}
-	d.port.Write(d.tx)
+	d.port.Write(d.tx[:])
 	time.Sleep(d.minDelayOnWrite)
 }
 
-// Internal function used to read responses sent by the MP3 player
-// This function reads a single byte at a time to remain compatible with TinyGo
+// readMp3Response reads a frame byte by byte for TinyGo UART compatibility.
 func (d *Device) readMp3Response() (uint8, uint16, bool) {
 	for i := range d.rx {
 		d.rx[i] = 0
 	}
 	byteCount := 0
 	for ; byteCount < FrameSize; byteCount++ {
-		_, err := d.port.Read(d.tempRx)
+		_, err := d.port.Read(d.tempRx[:])
 		if err != nil {
 			if d.debug > 0 {
-				println(fmt.Sprintf("rx err: %s", err))
+				println("rx err:", err.Error())
 			}
 			return 0, 0, false
 		}
@@ -618,7 +584,7 @@ func (d *Device) readMp3Response() (uint8, uint16, bool) {
 
 	if !d.isRxBufferEmpty() && byteCount == FrameSize {
 		if d.debug >= 2 {
-			println(fmt.Sprintf("rx: %02x", d.rx))
+			printHex("rx: ", d.rx[:])
 		}
 		if d.validateChecksum() {
 			if d.debug > DebugQuiet {
@@ -627,7 +593,7 @@ func (d *Device) readMp3Response() (uint8, uint16, bool) {
 			return d.rx[FrameCommandOffset], d.getUInt16(FrameParamMSBOffset), true
 		} else {
 			if d.debug > 0 {
-				println(fmt.Sprintf("bad checksum rx: %02x", d.rx))
+				printHex("bad checksum rx: ", d.rx[:])
 			}
 		}
 	}
@@ -672,9 +638,9 @@ func (d *Device) validateChecksum() bool {
 		}
 		if frameSb && frameVer && frameLen && frameEb {
 			if d.debug >= 2 {
-				print(fmt.Sprintf("Shifting rx frame %0X -> ", d.rx))
+				printHex("shifting rx frame: ", d.rx[:])
 			}
-			newRx := make([]byte, FrameSize)
+			var newRx [FrameSize]byte
 			newRxIdx := 0
 			for i := posSB; i < FrameSize; i++ {
 				newRx[newRxIdx] = d.rx[i]
@@ -688,20 +654,19 @@ func (d *Device) validateChecksum() bool {
 			}
 			d.rx = newRx
 			if d.debug >= 2 {
-				println(fmt.Sprintf("%0X", d.rx))
+				printHex("shifted rx frame: ", d.rx[:])
 			}
 		}
 	}
 
-	csum := d.computeChecksum(d.rx)
+	csum := d.computeChecksum(d.rx[:])
 	rsum := d.getUInt16(FrameChecksumMSBOffset)
 	if d.debug >= 2 {
-		println(fmt.Sprintf("checksum calc:0x%04X rx:0x%04X", csum, rsum))
+		println("checksum calc:", csum, "rx:", rsum)
 	}
 	return csum == rsum
 }
 
-// Computes a checksum from the received buffer
 func (d *Device) computeChecksum(a []byte) uint16 {
 	var sum uint16
 	for i := 1; i <= 6; i++ {
@@ -711,13 +676,11 @@ func (d *Device) computeChecksum(a []byte) uint16 {
 	return sum
 }
 
-// Set a 16 bit value in the transmission buffer
 func (d *Device) setUInt16(offset uint8, i uint16) {
 	d.tx[offset] = uint8(i >> 8)
 	d.tx[offset+1] = uint8(i & 0xff)
 }
 
-// Get a 16 bit value from the receive buffer
 func (d *Device) getUInt16(offset uint8) uint16 {
 	var i uint16
 	i = uint16(d.rx[offset])
@@ -726,121 +689,109 @@ func (d *Device) getUInt16(offset uint8) uint16 {
 	return i
 }
 
-// Attempt to decode the response sent by the MP3 player.
-// Returns 'false' if the response contains an error condition.
+func printHex(prefix string, b []byte) {
+	const hexDigits = "0123456789abcdef"
+	print(prefix)
+	for _, v := range b {
+		print(string(hexDigits[v>>4]), string(hexDigits[v&0x0f]))
+	}
+	println()
+}
+
 func (d *Device) decodeResponse() {
-	sb := strings.Builder{}
+	if d.debug < 2 && !(d.rx[FrameCommandOffset] == ErrorCondition && d.debug >= 1) {
+		return
+	}
 	param := d.getUInt16(FrameParamMSBOffset)
 	switch d.rx[FrameCommandOffset] {
 	case ErrorCondition:
 		switch param {
 		case 0x01:
-			sb.WriteString("!! Module busy. Initialization in progress.")
+			println("!! Module busy. Initialization in progress.")
 		case 0x02:
-			sb.WriteString("!! Module is in Sleep Mode")
+			println("!! Module is in Sleep Mode")
 		case 0x03:
-			sb.WriteString("!! Serial receiving error. Incomplete frame.")
+			println("!! Serial receiving error. Incomplete frame.")
 		case 0x04:
-			sb.WriteString("!! Incorrect checksum")
+			println("!! Incorrect checksum")
 		case 0x05:
-			sb.WriteString("!! Specified track is out of scope")
+			println("!! Specified track is out of scope")
 		case 0x06:
-			sb.WriteString("!! Specified track is not found")
+			println("!! Specified track is not found")
 		case 0x07:
-			sb.WriteString("!! Insertion error")
+			println("!! Insertion error")
 		case 0x08:
-			sb.WriteString("!! SD card read operation failed")
+			println("!! SD card read operation failed")
 		case 0x0A:
-			sb.WriteString("!! Module entered Sleep Mode")
+			println("!! Module entered Sleep Mode")
 		default:
-			sb.WriteString(fmt.Sprintf("!! Unknown error: %04X", param))
+			println("!! Unknown error:", param)
 		}
-	case 0x41:
-		sb.WriteString("!! Module feedback. Unsupported")
-	case 0x43:
-		// Query volume
-	case 0x44:
-		// Query EQ
-	case 0x47:
-		// Query number of tracks in the root of USB flash dri
-	case 0x48:
-		// Query number of tracks in the root of micro SD card
-	case 0x4B:
-		// Query current track in the USB flash drive
-	case 0x4C:
-		// Query current track in the micro SD Card
-	case 0x4E:
-		// Query number of tracks in a folder
-	case 0x4F:
-		// Query number of folders in the current storage device
+	case Feedback:
+		println("!! Module feedback. Unsupported")
+	case GetVolume, GetEq, GetUsbRootTrackCount, GetSdRootTrackCount, GetCurrentUsbTrackCount, GetCurrentSdTrack, GetFolderTrackCount, GetFolderCount:
+		// Query responses
 	case GetStatus:
 		msb := uint8(param >> 8)
 		lsb := uint8(param & 0xFF)
 		switch msb {
 		case 0x01:
-			sb.WriteString(">> USB track")
+			print(">> USB track")
 		case 0x02:
-			sb.WriteString(">> SD track")
+			print(">> SD track")
 		case 0x10:
-			sb.WriteString(">> Module in sleep mode")
+			println(">> Module in sleep mode")
+			return
 		default:
-			sb.WriteString(fmt.Sprintf(" -> unexpected 'device' MSB param : %02X", msb))
+			println("-> unexpected 'device' MSB param:", msb)
+			return
 		}
-		if msb != 0x10 {
-			switch lsb {
-			case 0x00:
-				sb.WriteString(" stopped")
-			case 0x01:
-				sb.WriteString(" playing")
-			case 0x02:
-				sb.WriteString(" paused")
-			case 0x11:
-				sb.WriteString("")
-				// Unknown code. Appears in the course of a track playing at regular intervals
-			default:
-				sb.WriteString(fmt.Sprintf(" -> unexpected LSB param: %02X", lsb))
-			}
-		} else {
-			sb.WriteString("")
+		switch lsb {
+		case 0x00:
+			println(" stopped")
+		case 0x01:
+			println(" playing")
+		case 0x02:
+			println(" paused")
+		case 0x11:
+			println()
+		default:
+			println(" -> unexpected LSB param:", lsb)
 		}
-	case 0x3A:
+	case MediaIn:
 		switch param {
 		case 0x01:
-			sb.WriteString(">> USB flash drive is plugged in")
+			println(">> USB flash drive is plugged in")
 		case 0x02:
-			sb.WriteString(">> SD card is plugged in")
+			println(">> SD card is plugged in")
 		case 0x04:
-			sb.WriteString(">> USB cable connected to PC is plugged in")
+			println(">> USB cable connected to PC is plugged in")
 		}
-	case 0x3B:
+	case MediaOut:
 		switch param {
 		case 0x01:
-			sb.WriteString(">> USB flash drive removed")
+			println(">> USB flash drive removed")
 		case 0x02:
-			sb.WriteString(">> SD card removed")
+			println(">> SD card removed")
 		case 0x04:
-			sb.WriteString(">> USB cable disconnected from PC")
+			println(">> USB cable disconnected from PC")
 		}
-	case 0x03C:
-		sb.WriteString(">> USB track finished playing")
-	case 0x3D:
-		sb.WriteString(">> SD card track finished playing")
-	case 0x3F:
+	case UsbTrackFinished:
+		println(">> USB track finished playing")
+	case SdTrackFinished:
+		println(">> SD card track finished playing")
+	case QueryStorage:
 		switch param {
 		case 0x01:
-			sb.WriteString(">> USB flash drive online")
+			println(">> USB flash drive online")
 		case 0x02:
-			sb.WriteString(">> SD card online")
+			println(">> SD card online")
 		case 0x03:
-			sb.WriteString(">> PC online")
+			println(">> PC online")
 		case 0x04:
-			sb.WriteString(">> USB flash drive + SD card online")
+			println(">> USB flash drive + SD card online")
 		}
 	default:
-		sb.WriteString(fmt.Sprintf(">> Unexpected command: 0x%02X", d.rx[FrameCommandOffset]))
-	}
-
-	if d.debug >= 2 || (d.rx[FrameCommandOffset] == ErrorCondition && d.debug >= 1) {
-		println(sb.String())
+		println(">> Unexpected command:", d.rx[FrameCommandOffset])
 	}
 }
