@@ -181,6 +181,7 @@ tinygo build -size short -o ./build/test.hex -target=pico ./examples/ltr390/main
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/si5351/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/w5500/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/sd
+tinygo build -size short -o ./build/test.hex -target=pico ./examples/dfplayermini/main.go
 # network examples (espat)
 tinygo build -size short -o ./build/test.hex -target=challenger-rp2040 ./examples/net/ntpclient/
 # network examples (wifinina)

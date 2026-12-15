@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"machine"
 	"time"
 
@@ -17,7 +16,7 @@ func main() {
 	mp3Serial := machine.UART1
 	err := mp3Serial.Configure(machine.UARTConfig{BaudRate: 9600, TX: mp3Tx, RX: mp3Rx})
 	if err != nil {
-		println(fmt.Sprintf("UART config failed. Err: %v", err), 0)
+		println("UART config failed:", err.Error())
 		panic(err)
 	}
 
@@ -26,6 +25,10 @@ func main() {
 	player := df.New(mp3Serial, df.DebugQuiet)
 
 	player.Reset()
+	time.Sleep(1500 * time.Millisecond)
+	if !player.WaitStorageReady(2 * time.Second) {
+		panic("Storage not ready")
+	}
 	player.SelectPlaybackSource(df.PlaybackSourceSD)
 	player.SetVolume(3)
 	player.SetEQ(df.EqBass)
