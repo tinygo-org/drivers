@@ -8,6 +8,140 @@ import (
 	"fmt"
 )
 
+// RPC_T_GAP_CAUSE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_CAUSE int32
+
+// RPC_T_APP_RESULT is an eRPC enum, which is written as int32.
+type RPC_T_APP_RESULT int32
+
+// RPC_T_LE_ADV_PARAM_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_LE_ADV_PARAM_TYPE int32
+
+// RPC_T_GAP_LE_PARAM_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_LE_PARAM_TYPE int32
+
+// RPC_T_LE_SCAN_PARAM_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_LE_SCAN_PARAM_TYPE int32
+
+// RPC_T_GAP_WHITE_LIST_OP is an eRPC enum, which is written as int32.
+type RPC_T_GAP_WHITE_LIST_OP int32
+
+// RPC_T_GAP_REMOTE_ADDR_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_REMOTE_ADDR_TYPE int32
+
+// RPC_T_GAP_RAND_ADDR_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_RAND_ADDR_TYPE int32
+
+// RPC_T_GAP_IDENT_ADDR_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_IDENT_ADDR_TYPE int32
+
+// RPC_T_GAP_CONFIG_GATT_CCCD_NOT_CHECK is an eRPC enum, which is written as int32.
+type RPC_T_GAP_CONFIG_GATT_CCCD_NOT_CHECK int32
+
+// RPC_T_GAP_PARAM_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_PARAM_TYPE int32
+
+// RPC_T_LE_BOND_PARAM_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_LE_BOND_PARAM_TYPE int32
+
+// RPC_T_GAP_CFM_CAUSE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_CFM_CAUSE int32
+
+// RPC_T_GAP_SEC_LEVEL is an eRPC enum, which is written as int32.
+type RPC_T_GAP_SEC_LEVEL int32
+
+// RPC_T_LE_CONN_PARAM_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_LE_CONN_PARAM_TYPE int32
+
+// RPC_T_GAP_CONN_STATE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_CONN_STATE int32
+
+// RPC_T_GAP_ROLE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_ROLE int32
+
+// RPC_T_GAP_CONN_INFO is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_GAP_CONN_INFO struct {
+	ConnState    RPC_T_GAP_CONN_STATE
+	Role         RPC_T_GAP_ROLE
+	RemoteBd     [6]uint8
+	RemoteBdType uint8
+}
+
+// RPC_T_GAP_PHYS_OPTIONS is an eRPC enum, which is written as int32.
+type RPC_T_GAP_PHYS_OPTIONS int32
+
+// RPC_T_GAP_CONN_PARAM_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_CONN_PARAM_TYPE int32
+
+// RPC_T_GAP_LE_CONN_REQ_PARAM is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_GAP_LE_CONN_REQ_PARAM struct {
+	ScanInterval    uint16
+	ScanWindow      uint16
+	ConnIntervalMin uint16
+	ConnIntervalMax uint16
+	ConnLatency     uint16
+	SupvTout        uint16
+	CeLenMin        uint16
+	CeLenMax        uint16
+}
+
+// RPC_T_LOCAL_NAME is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_LOCAL_NAME struct {
+	LocalName [40]uint8
+}
+
+// RPC_T_LOCAL_APPEARANCE is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_LOCAL_APPEARANCE struct {
+	LocalAppearance uint16
+	Padding         [2]uint8
+}
+
+// RPC_T_LOCAL_IRK is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_LOCAL_IRK struct {
+	LocalIrk [16]uint8
+}
+
+// RPC_T_LE_REMOTE_BD is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_LE_REMOTE_BD struct {
+	Addr         [6]uint8
+	RemoteBdType uint8
+	BondFlags    uint8
+}
+
+// RPC_T_LE_CCCD is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_LE_CCCD struct {
+	DataLength uint8
+	Padding    [3]uint8
+	Data       uint8
+}
+
+// RPC_T_LE_KEY_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_LE_KEY_TYPE int32
+
+// RPC_T_LE_KEY_ENTRY is an eRPC struct, which is written field by field in declaration order.
+type RPC_T_LE_KEY_ENTRY struct {
+	IsUsed           bool
+	Idx              uint8
+	Flags            uint16
+	LocalBdType      uint8
+	AppData          uint8
+	Reserved         [2]uint8
+	RemoteBd         RPC_T_LE_REMOTE_BD
+	ResolvedRemoteBd RPC_T_LE_REMOTE_BD
+}
+
+// RPC_T_GAP_LOCAL_ADDR_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GAP_LOCAL_ADDR_TYPE int32
+
+// RPC_T_GATT_WRITE_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GATT_WRITE_TYPE int32
+
+// RPC_T_GATT_PDU_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_GATT_PDU_TYPE int32
+
+// RPC_T_SERVICE_CALLBACK_TYPE is an eRPC enum, which is written as int32.
+type RPC_T_SERVICE_CALLBACK_TYPE int32
+
 func (r *rtl8720dn) rpc_system_version() string {
 	if r.debug {
 		fmt.Printf("rpc_system_version()\r\n")
@@ -42,7 +176,7 @@ func (r *rtl8720dn) rpc_system_ack(c uint8) uint8 {
 	widx := 8
 
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -59,7 +193,7 @@ func (r *rtl8720dn) rpc_ble_init() bool {
 	r.read()
 	widx := 8
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -490,7 +624,7 @@ func (r *rtl8720dn) rpc_le_bond_delete_by_bd(bd_addr []uint8, bd_type RPC_T_GAP_
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_bond_get_sec_level(conn_id uint8, sec_type RPC_T_GAP_SEC_LEVEL) RPC_T_GAP_CAUSE {
+func (r *rtl8720dn) rpc_le_bond_get_sec_level(conn_id uint8, sec_type *RPC_T_GAP_SEC_LEVEL) RPC_T_GAP_CAUSE {
 	if r.debug {
 		fmt.Printf("rpc_le_bond_get_sec_level()\r\n")
 	}
@@ -504,7 +638,8 @@ func (r *rtl8720dn) rpc_le_bond_get_sec_level(conn_id uint8, sec_type RPC_T_GAP_
 	r.read()
 	widx := 8
 	// sec_type : out RPC_T_GAP_SEC_LEVEL
-	// not impl (a.Size() > 0)
+	*sec_type = RPC_T_GAP_SEC_LEVEL(binary.LittleEndian.Uint32(payload[widx:]))
+	widx += 4
 
 	var result RPC_T_GAP_CAUSE
 	result = RPC_T_GAP_CAUSE(binary.LittleEndian.Uint32(payload[widx:]))
@@ -528,7 +663,7 @@ func (r *rtl8720dn) rpc_le_gap_init(link_num uint8) bool {
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -566,7 +701,7 @@ func (r *rtl8720dn) rpc_le_get_max_link_num() uint8 {
 	r.read()
 	widx := 8
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -1191,7 +1326,7 @@ func (r *rtl8720dn) rpc_le_scan_info_filter(enable bool, offset uint8, length ui
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1230,7 +1365,7 @@ func (r *rtl8720dn) rpc_le_get_conn_param(param RPC_T_LE_CONN_PARAM_TYPE, value 
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_get_conn_info(conn_id uint8, p_conn_info RPC_T_GAP_CONN_INFO) bool {
+func (r *rtl8720dn) rpc_le_get_conn_info(conn_id uint8, p_conn_info *RPC_T_GAP_CONN_INFO) bool {
 	if r.debug {
 		fmt.Printf("rpc_le_get_conn_info()\r\n")
 	}
@@ -1244,10 +1379,17 @@ func (r *rtl8720dn) rpc_le_get_conn_info(conn_id uint8, p_conn_info RPC_T_GAP_CO
 	r.read()
 	widx := 8
 	// p_conn_info : out RPC_T_GAP_CONN_INFO
-	// not impl (a.Size() > 0)
+	p_conn_info.ConnState = RPC_T_GAP_CONN_STATE(binary.LittleEndian.Uint32(payload[widx:]))
+	widx += 4
+	p_conn_info.Role = RPC_T_GAP_ROLE(binary.LittleEndian.Uint32(payload[widx:]))
+	widx += 4
+	copy(p_conn_info.RemoteBd[:], payload[widx:widx+6])
+	widx += 6
+	p_conn_info.RemoteBdType = payload[widx]
+	widx += 1
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1274,7 +1416,7 @@ func (r *rtl8720dn) rpc_le_get_conn_addr(conn_id uint8, bd_addr []uint8, bd_type
 	widx += 1
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1300,7 +1442,7 @@ func (r *rtl8720dn) rpc_le_get_conn_id(bd_addr []uint8, bd_type uint8, p_conn_id
 	widx += 1
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1317,7 +1459,7 @@ func (r *rtl8720dn) rpc_le_get_active_link_num() uint8 {
 	r.read()
 	widx := 8
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -1334,7 +1476,7 @@ func (r *rtl8720dn) rpc_le_get_idle_link_num() uint8 {
 	r.read()
 	widx := 8
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -1453,10 +1595,14 @@ func (r *rtl8720dn) rpc_le_set_conn_param(conn_type RPC_T_GAP_CONN_PARAM_TYPE, p
 	msg = append(msg, byte(conn_type>>16))
 	msg = append(msg, byte(conn_type>>24))
 	// p_conn_param : in RPC_T_GAP_LE_CONN_REQ_PARAM
-	msg = append(msg, byte(p_conn_param>>0))
-	msg = append(msg, byte(p_conn_param>>8))
-	msg = append(msg, byte(p_conn_param>>16))
-	msg = append(msg, byte(p_conn_param>>24))
+	msg = append(msg, byte(p_conn_param.ScanInterval), byte(p_conn_param.ScanInterval>>8))
+	msg = append(msg, byte(p_conn_param.ScanWindow), byte(p_conn_param.ScanWindow>>8))
+	msg = append(msg, byte(p_conn_param.ConnIntervalMin), byte(p_conn_param.ConnIntervalMin>>8))
+	msg = append(msg, byte(p_conn_param.ConnIntervalMax), byte(p_conn_param.ConnIntervalMax>>8))
+	msg = append(msg, byte(p_conn_param.ConnLatency), byte(p_conn_param.ConnLatency>>8))
+	msg = append(msg, byte(p_conn_param.SupvTout), byte(p_conn_param.SupvTout>>8))
+	msg = append(msg, byte(p_conn_param.CeLenMin), byte(p_conn_param.CeLenMin>>8))
+	msg = append(msg, byte(p_conn_param.CeLenMax), byte(p_conn_param.CeLenMax>>8))
 
 	r.performRequest(msg)
 
@@ -1552,10 +1698,7 @@ func (r *rtl8720dn) rpc_flash_save_local_name(p_data RPC_T_LOCAL_NAME) uint32 {
 	msg := startWriteMessage(0x00, 0x0A, 0x01, uint32(r.seq))
 
 	// p_data : in RPC_T_LOCAL_NAME
-	msg = append(msg, byte(p_data>>0))
-	msg = append(msg, byte(p_data>>8))
-	msg = append(msg, byte(p_data>>16))
-	msg = append(msg, byte(p_data>>24))
+	msg = append(msg, p_data.LocalName[:]...)
 
 	r.performRequest(msg)
 
@@ -1569,7 +1712,7 @@ func (r *rtl8720dn) rpc_flash_save_local_name(p_data RPC_T_LOCAL_NAME) uint32 {
 	return result
 }
 
-func (r *rtl8720dn) rpc_flash_load_local_name(p_data RPC_T_LOCAL_NAME) uint32 {
+func (r *rtl8720dn) rpc_flash_load_local_name(p_data *RPC_T_LOCAL_NAME) uint32 {
 	if r.debug {
 		fmt.Printf("rpc_flash_load_local_name()\r\n")
 	}
@@ -1580,7 +1723,8 @@ func (r *rtl8720dn) rpc_flash_load_local_name(p_data RPC_T_LOCAL_NAME) uint32 {
 	r.read()
 	widx := 8
 	// p_data : out RPC_T_LOCAL_NAME
-	// not impl (a.Size() > 0)
+	copy(p_data.LocalName[:], payload[widx:widx+40])
+	widx += 40
 
 	var result uint32
 	result = uint32(binary.LittleEndian.Uint32(payload[widx:]))
@@ -1596,10 +1740,8 @@ func (r *rtl8720dn) rpc_flash_save_local_appearance(p_data RPC_T_LOCAL_APPEARANC
 	msg := startWriteMessage(0x00, 0x0A, 0x03, uint32(r.seq))
 
 	// p_data : in RPC_T_LOCAL_APPEARANCE
-	msg = append(msg, byte(p_data>>0))
-	msg = append(msg, byte(p_data>>8))
-	msg = append(msg, byte(p_data>>16))
-	msg = append(msg, byte(p_data>>24))
+	msg = append(msg, byte(p_data.LocalAppearance), byte(p_data.LocalAppearance>>8))
+	msg = append(msg, p_data.Padding[:]...)
 
 	r.performRequest(msg)
 
@@ -1613,7 +1755,7 @@ func (r *rtl8720dn) rpc_flash_save_local_appearance(p_data RPC_T_LOCAL_APPEARANC
 	return result
 }
 
-func (r *rtl8720dn) rpc_flash_load_local_appearance(p_data RPC_T_LOCAL_APPEARANCE) uint32 {
+func (r *rtl8720dn) rpc_flash_load_local_appearance(p_data *RPC_T_LOCAL_APPEARANCE) uint32 {
 	if r.debug {
 		fmt.Printf("rpc_flash_load_local_appearance()\r\n")
 	}
@@ -1624,7 +1766,10 @@ func (r *rtl8720dn) rpc_flash_load_local_appearance(p_data RPC_T_LOCAL_APPEARANC
 	r.read()
 	widx := 8
 	// p_data : out RPC_T_LOCAL_APPEARANCE
-	// not impl (a.Size() > 0)
+	p_data.LocalAppearance = binary.LittleEndian.Uint16(payload[widx:])
+	widx += 2
+	copy(p_data.Padding[:], payload[widx:widx+2])
+	widx += 2
 
 	var result uint32
 	result = uint32(binary.LittleEndian.Uint32(payload[widx:]))
@@ -1633,7 +1778,7 @@ func (r *rtl8720dn) rpc_flash_load_local_appearance(p_data RPC_T_LOCAL_APPEARANC
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_find_key_entry(bd_addr []uint8, bd_type RPC_T_GAP_REMOTE_ADDR_TYPE) RPC_T_LE_KEY_ENTRY {
+func (r *rtl8720dn) rpc_le_find_key_entry(bd_addr []uint8, bd_type RPC_T_GAP_REMOTE_ADDR_TYPE) *RPC_T_LE_KEY_ENTRY {
 	if r.debug {
 		fmt.Printf("rpc_le_find_key_entry()\r\n")
 	}
@@ -1652,14 +1797,42 @@ func (r *rtl8720dn) rpc_le_find_key_entry(bd_addr []uint8, bd_type RPC_T_GAP_REM
 	r.read()
 	widx := 8
 
-	var result RPC_T_LE_KEY_ENTRY
-	result = RPC_T_LE_KEY_ENTRY(binary.LittleEndian.Uint32(payload[widx:]))
+	var result *RPC_T_LE_KEY_ENTRY
+	isNull := payload[widx] == 1
+	widx += 1
+	if !isNull {
+		result = new(RPC_T_LE_KEY_ENTRY)
+		result.IsUsed = payload[widx] != 0
+		widx += 1
+		result.Idx = payload[widx]
+		widx += 1
+		result.Flags = binary.LittleEndian.Uint16(payload[widx:])
+		widx += 2
+		result.LocalBdType = payload[widx]
+		widx += 1
+		result.AppData = payload[widx]
+		widx += 1
+		copy(result.Reserved[:], payload[widx:widx+2])
+		widx += 2
+		copy(result.RemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.RemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.RemoteBd.BondFlags = payload[widx]
+		widx += 1
+		copy(result.ResolvedRemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.ResolvedRemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.ResolvedRemoteBd.BondFlags = payload[widx]
+		widx += 1
+	}
 
 	r.seq++
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_find_key_entry_by_idx(idx uint8) RPC_T_LE_KEY_ENTRY {
+func (r *rtl8720dn) rpc_le_find_key_entry_by_idx(idx uint8) *RPC_T_LE_KEY_ENTRY {
 	if r.debug {
 		fmt.Printf("rpc_le_find_key_entry_by_idx()\r\n")
 	}
@@ -1673,8 +1846,36 @@ func (r *rtl8720dn) rpc_le_find_key_entry_by_idx(idx uint8) RPC_T_LE_KEY_ENTRY {
 	r.read()
 	widx := 8
 
-	var result RPC_T_LE_KEY_ENTRY
-	result = RPC_T_LE_KEY_ENTRY(binary.LittleEndian.Uint32(payload[widx:]))
+	var result *RPC_T_LE_KEY_ENTRY
+	isNull := payload[widx] == 1
+	widx += 1
+	if !isNull {
+		result = new(RPC_T_LE_KEY_ENTRY)
+		result.IsUsed = payload[widx] != 0
+		widx += 1
+		result.Idx = payload[widx]
+		widx += 1
+		result.Flags = binary.LittleEndian.Uint16(payload[widx:])
+		widx += 2
+		result.LocalBdType = payload[widx]
+		widx += 1
+		result.AppData = payload[widx]
+		widx += 1
+		copy(result.Reserved[:], payload[widx:widx+2])
+		widx += 2
+		copy(result.RemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.RemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.RemoteBd.BondFlags = payload[widx]
+		widx += 1
+		copy(result.ResolvedRemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.ResolvedRemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.ResolvedRemoteBd.BondFlags = payload[widx]
+		widx += 1
+	}
 
 	r.seq++
 	return result
@@ -1691,13 +1892,13 @@ func (r *rtl8720dn) rpc_le_get_bond_dev_num() uint8 {
 	r.read()
 	widx := 8
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_get_low_priority_bond() RPC_T_LE_KEY_ENTRY {
+func (r *rtl8720dn) rpc_le_get_low_priority_bond() *RPC_T_LE_KEY_ENTRY {
 	if r.debug {
 		fmt.Printf("rpc_le_get_low_priority_bond()\r\n")
 	}
@@ -1707,14 +1908,42 @@ func (r *rtl8720dn) rpc_le_get_low_priority_bond() RPC_T_LE_KEY_ENTRY {
 
 	r.read()
 	widx := 8
-	var result RPC_T_LE_KEY_ENTRY
-	result = RPC_T_LE_KEY_ENTRY(binary.LittleEndian.Uint32(payload[widx:]))
+	var result *RPC_T_LE_KEY_ENTRY
+	isNull := payload[widx] == 1
+	widx += 1
+	if !isNull {
+		result = new(RPC_T_LE_KEY_ENTRY)
+		result.IsUsed = payload[widx] != 0
+		widx += 1
+		result.Idx = payload[widx]
+		widx += 1
+		result.Flags = binary.LittleEndian.Uint16(payload[widx:])
+		widx += 2
+		result.LocalBdType = payload[widx]
+		widx += 1
+		result.AppData = payload[widx]
+		widx += 1
+		copy(result.Reserved[:], payload[widx:widx+2])
+		widx += 2
+		copy(result.RemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.RemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.RemoteBd.BondFlags = payload[widx]
+		widx += 1
+		copy(result.ResolvedRemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.ResolvedRemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.ResolvedRemoteBd.BondFlags = payload[widx]
+		widx += 1
+	}
 
 	r.seq++
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_get_high_priority_bond() RPC_T_LE_KEY_ENTRY {
+func (r *rtl8720dn) rpc_le_get_high_priority_bond() *RPC_T_LE_KEY_ENTRY {
 	if r.debug {
 		fmt.Printf("rpc_le_get_high_priority_bond()\r\n")
 	}
@@ -1724,8 +1953,36 @@ func (r *rtl8720dn) rpc_le_get_high_priority_bond() RPC_T_LE_KEY_ENTRY {
 
 	r.read()
 	widx := 8
-	var result RPC_T_LE_KEY_ENTRY
-	result = RPC_T_LE_KEY_ENTRY(binary.LittleEndian.Uint32(payload[widx:]))
+	var result *RPC_T_LE_KEY_ENTRY
+	isNull := payload[widx] == 1
+	widx += 1
+	if !isNull {
+		result = new(RPC_T_LE_KEY_ENTRY)
+		result.IsUsed = payload[widx] != 0
+		widx += 1
+		result.Idx = payload[widx]
+		widx += 1
+		result.Flags = binary.LittleEndian.Uint16(payload[widx:])
+		widx += 2
+		result.LocalBdType = payload[widx]
+		widx += 1
+		result.AppData = payload[widx]
+		widx += 1
+		copy(result.Reserved[:], payload[widx:widx+2])
+		widx += 2
+		copy(result.RemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.RemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.RemoteBd.BondFlags = payload[widx]
+		widx += 1
+		copy(result.ResolvedRemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.ResolvedRemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.ResolvedRemoteBd.BondFlags = payload[widx]
+		widx += 1
+	}
 
 	r.seq++
 	return result
@@ -1751,13 +2008,13 @@ func (r *rtl8720dn) rpc_le_set_high_priority_bond(bd_addr []uint8, bd_type RPC_T
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_resolve_random_address(unresolved_addr []uint8, resolved_addr []uint8, resolved_addr_type RPC_T_GAP_IDENT_ADDR_TYPE) bool {
+func (r *rtl8720dn) rpc_le_resolve_random_address(unresolved_addr []uint8, resolved_addr []uint8, resolved_addr_type *RPC_T_GAP_IDENT_ADDR_TYPE) bool {
 	if r.debug {
 		fmt.Printf("rpc_le_resolve_random_address()\r\n")
 	}
@@ -1768,10 +2025,10 @@ func (r *rtl8720dn) rpc_le_resolve_random_address(unresolved_addr []uint8, resol
 	// resolved_addr : inout []uint8 (6)
 	msg = append(msg, resolved_addr...)
 	// resolved_addr_type : inout RPC_T_GAP_IDENT_ADDR_TYPE
-	msg = append(msg, byte(resolved_addr_type>>0))
-	msg = append(msg, byte(resolved_addr_type>>8))
-	msg = append(msg, byte(resolved_addr_type>>16))
-	msg = append(msg, byte(resolved_addr_type>>24))
+	msg = append(msg, byte(*resolved_addr_type>>0))
+	msg = append(msg, byte(*resolved_addr_type>>8))
+	msg = append(msg, byte(*resolved_addr_type>>16))
+	msg = append(msg, byte(*resolved_addr_type>>24))
 
 	r.performRequest(msg)
 
@@ -1781,36 +2038,54 @@ func (r *rtl8720dn) rpc_le_resolve_random_address(unresolved_addr []uint8, resol
 	copy(resolved_addr, payload[widx:widx+6])
 	widx += 6
 	// resolved_addr_type : inout RPC_T_GAP_IDENT_ADDR_TYPE
-	// not impl (a.Size() > 0)
+	*resolved_addr_type = RPC_T_GAP_IDENT_ADDR_TYPE(binary.LittleEndian.Uint32(payload[widx:]))
+	widx += 4
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_get_cccd_data(p_entry RPC_T_LE_KEY_ENTRY, p_data RPC_T_LE_CCCD) bool {
+func (r *rtl8720dn) rpc_le_get_cccd_data(p_entry RPC_T_LE_KEY_ENTRY, p_data *RPC_T_LE_CCCD) bool {
 	if r.debug {
 		fmt.Printf("rpc_le_get_cccd_data()\r\n")
 	}
 	msg := startWriteMessage(0x00, 0x0A, 0x0C, uint32(r.seq))
 
 	// p_entry : in RPC_T_LE_KEY_ENTRY
-	msg = append(msg, byte(p_entry>>0))
-	msg = append(msg, byte(p_entry>>8))
-	msg = append(msg, byte(p_entry>>16))
-	msg = append(msg, byte(p_entry>>24))
+	if p_entry.IsUsed {
+		msg = append(msg, 1)
+	} else {
+		msg = append(msg, 0)
+	}
+	msg = append(msg, byte(p_entry.Idx))
+	msg = append(msg, byte(p_entry.Flags), byte(p_entry.Flags>>8))
+	msg = append(msg, byte(p_entry.LocalBdType))
+	msg = append(msg, byte(p_entry.AppData))
+	msg = append(msg, p_entry.Reserved[:]...)
+	msg = append(msg, p_entry.RemoteBd.Addr[:]...)
+	msg = append(msg, byte(p_entry.RemoteBd.RemoteBdType))
+	msg = append(msg, byte(p_entry.RemoteBd.BondFlags))
+	msg = append(msg, p_entry.ResolvedRemoteBd.Addr[:]...)
+	msg = append(msg, byte(p_entry.ResolvedRemoteBd.RemoteBdType))
+	msg = append(msg, byte(p_entry.ResolvedRemoteBd.BondFlags))
 
 	r.performRequest(msg)
 
 	r.read()
 	widx := 8
 	// p_data : out RPC_T_LE_CCCD
-	// not impl (a.Size() > 0)
+	p_data.DataLength = payload[widx]
+	widx += 1
+	copy(p_data.Padding[:], payload[widx:widx+3])
+	widx += 3
+	p_data.Data = payload[widx]
+	widx += 1
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1843,10 +2118,9 @@ func (r *rtl8720dn) rpc_le_gen_bond_dev(bd_addr []uint8, bd_type RPC_T_GAP_REMOT
 	msg = append(msg, byte(key_type>>16))
 	msg = append(msg, byte(key_type>>24))
 	// p_cccd : in RPC_T_LE_CCCD
-	msg = append(msg, byte(p_cccd>>0))
-	msg = append(msg, byte(p_cccd>>8))
-	msg = append(msg, byte(p_cccd>>16))
-	msg = append(msg, byte(p_cccd>>24))
+	msg = append(msg, byte(p_cccd.DataLength))
+	msg = append(msg, p_cccd.Padding[:]...)
+	msg = append(msg, byte(p_cccd.Data))
 
 	r.performRequest(msg)
 
@@ -1854,7 +2128,7 @@ func (r *rtl8720dn) rpc_le_gen_bond_dev(bd_addr []uint8, bd_type RPC_T_GAP_REMOT
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1871,13 +2145,13 @@ func (r *rtl8720dn) rpc_le_get_dev_bond_info_len() uint16 {
 	r.read()
 	widx := 8
 	var result uint16
-	result = uint16(binary.LittleEndian.Uint32(payload[widx:]))
+	result = binary.LittleEndian.Uint16(payload[widx:])
 
 	r.seq++
 	return result
 }
 
-func (r *rtl8720dn) rpc_le_set_dev_bond_info(p_data []byte, exist *bool) RPC_T_LE_KEY_ENTRY {
+func (r *rtl8720dn) rpc_le_set_dev_bond_info(p_data []byte, exist *bool) *RPC_T_LE_KEY_ENTRY {
 	if r.debug {
 		fmt.Printf("rpc_le_set_dev_bond_info()\r\n")
 	}
@@ -1895,8 +2169,36 @@ func (r *rtl8720dn) rpc_le_set_dev_bond_info(p_data []byte, exist *bool) RPC_T_L
 	*exist = payload[widx] != 0
 	widx += 1
 
-	var result RPC_T_LE_KEY_ENTRY
-	result = RPC_T_LE_KEY_ENTRY(binary.LittleEndian.Uint32(payload[widx:]))
+	var result *RPC_T_LE_KEY_ENTRY
+	isNull := payload[widx] == 1
+	widx += 1
+	if !isNull {
+		result = new(RPC_T_LE_KEY_ENTRY)
+		result.IsUsed = payload[widx] != 0
+		widx += 1
+		result.Idx = payload[widx]
+		widx += 1
+		result.Flags = binary.LittleEndian.Uint16(payload[widx:])
+		widx += 2
+		result.LocalBdType = payload[widx]
+		widx += 1
+		result.AppData = payload[widx]
+		widx += 1
+		copy(result.Reserved[:], payload[widx:widx+2])
+		widx += 2
+		copy(result.RemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.RemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.RemoteBd.BondFlags = payload[widx]
+		widx += 1
+		copy(result.ResolvedRemoteBd.Addr[:], payload[widx:widx+6])
+		widx += 6
+		result.ResolvedRemoteBd.RemoteBdType = payload[widx]
+		widx += 1
+		result.ResolvedRemoteBd.BondFlags = payload[widx]
+		widx += 1
+	}
 
 	r.seq++
 	return result
@@ -1909,10 +2211,22 @@ func (r *rtl8720dn) rpc_le_get_dev_bond_info(p_entry RPC_T_LE_KEY_ENTRY, p_data 
 	msg := startWriteMessage(0x00, 0x0A, 0x10, uint32(r.seq))
 
 	// p_entry : in RPC_T_LE_KEY_ENTRY
-	msg = append(msg, byte(p_entry>>0))
-	msg = append(msg, byte(p_entry>>8))
-	msg = append(msg, byte(p_entry>>16))
-	msg = append(msg, byte(p_entry>>24))
+	if p_entry.IsUsed {
+		msg = append(msg, 1)
+	} else {
+		msg = append(msg, 0)
+	}
+	msg = append(msg, byte(p_entry.Idx))
+	msg = append(msg, byte(p_entry.Flags), byte(p_entry.Flags>>8))
+	msg = append(msg, byte(p_entry.LocalBdType))
+	msg = append(msg, byte(p_entry.AppData))
+	msg = append(msg, p_entry.Reserved[:]...)
+	msg = append(msg, p_entry.RemoteBd.Addr[:]...)
+	msg = append(msg, byte(p_entry.RemoteBd.RemoteBdType))
+	msg = append(msg, byte(p_entry.RemoteBd.BondFlags))
+	msg = append(msg, p_entry.ResolvedRemoteBd.Addr[:]...)
+	msg = append(msg, byte(p_entry.ResolvedRemoteBd.RemoteBdType))
+	msg = append(msg, byte(p_entry.ResolvedRemoteBd.BondFlags))
 
 	r.performRequest(msg)
 
@@ -1927,7 +2241,7 @@ func (r *rtl8720dn) rpc_le_get_dev_bond_info(p_entry RPC_T_LE_KEY_ENTRY, p_data 
 	}
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1948,7 +2262,7 @@ func (r *rtl8720dn) rpc_ble_client_init(num uint8) bool {
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -1971,7 +2285,7 @@ func (r *rtl8720dn) rpc_ble_add_client(app_id uint8, link_num uint8) uint8 {
 	widx := 8
 
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -2348,7 +2662,7 @@ func (r *rtl8720dn) rpc_ble_server_init(num uint8) bool {
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -2377,7 +2691,7 @@ func (r *rtl8720dn) rpc_ble_create_service(uuid []uint8, uuid_length uint8, is_p
 	widx := 8
 
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -2398,7 +2712,7 @@ func (r *rtl8720dn) rpc_ble_delete_service(app_id uint8) bool {
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -2419,7 +2733,7 @@ func (r *rtl8720dn) rpc_ble_service_start(app_id uint8) uint8 {
 	widx := 8
 
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -2440,7 +2754,7 @@ func (r *rtl8720dn) rpc_ble_get_servie_handle(app_id uint8) uint8 {
 	widx := 8
 
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -2472,7 +2786,7 @@ func (r *rtl8720dn) rpc_ble_create_char(app_id uint8, uuid []uint8, uuid_length 
 	widx := 8
 
 	var result uint16
-	result = uint16(binary.LittleEndian.Uint32(payload[widx:]))
+	result = binary.LittleEndian.Uint16(payload[widx:])
 
 	r.seq++
 	return result
@@ -2518,7 +2832,7 @@ func (r *rtl8720dn) rpc_ble_create_desc(app_id uint8, char_handle uint16, uuid [
 	widx := 8
 
 	var result uint16
-	result = uint16(binary.LittleEndian.Uint32(payload[widx:]))
+	result = binary.LittleEndian.Uint16(payload[widx:])
 
 	r.seq++
 	return result
@@ -2552,7 +2866,7 @@ func (r *rtl8720dn) rpc_server_send_data(conn_id uint8, service_id uint8, attrib
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -2605,7 +2919,7 @@ func (r *rtl8720dn) rpc_server_exec_write_confirm(conn_id uint8, cause uint16, h
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -2636,7 +2950,7 @@ func (r *rtl8720dn) rpc_server_attr_write_confirm(conn_id uint8, service_id uint
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -2670,7 +2984,7 @@ func (r *rtl8720dn) rpc_server_attr_read_confirm(conn_id uint8, service_id uint8
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -4222,7 +4536,7 @@ func (r *rtl8720dn) rpc_wifi_get_band_type() uint8 {
 	r.read()
 	widx := 8
 	var result uint8
-	result = uint8(binary.LittleEndian.Uint32(payload[widx:]))
+	result = payload[widx]
 
 	r.seq++
 	return result
@@ -4326,7 +4640,7 @@ func (r *rtl8720dn) rpc_wifi_is_scaning() bool {
 	r.read()
 	widx := 8
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -4373,7 +4687,7 @@ func (r *rtl8720dn) rpc_wifi_scan_get_ap_num() uint16 {
 	r.read()
 	widx := 8
 	var result uint16
-	result = uint16(binary.LittleEndian.Uint32(payload[widx:]))
+	result = binary.LittleEndian.Uint16(payload[widx:])
 
 	r.seq++
 	return result
@@ -5457,7 +5771,7 @@ func (r *rtl8720dn) rpc_inet_chksum(dataptr_in []byte) uint16 {
 	widx := 8
 
 	var result uint16
-	result = uint16(binary.LittleEndian.Uint32(payload[widx:]))
+	result = binary.LittleEndian.Uint16(payload[widx:])
 
 	r.seq++
 	return result
@@ -6394,8 +6708,7 @@ func (r *rtl8720dn) rpc_netconn_gethostbyname(name string, addr []byte) int8 {
 	}
 
 	var result int8
-	x := binary.LittleEndian.Uint32(payload[widx:])
-	result = int8(x)
+	result = int8(payload[widx])
 
 	r.seq++
 	return result
@@ -6439,8 +6752,7 @@ func (r *rtl8720dn) rpc_dns_gethostbyname_addrtype(hostname string, addr []byte,
 	}
 
 	var result int8
-	x := binary.LittleEndian.Uint32(payload[widx:])
-	result = int8(x)
+	result = int8(payload[widx])
 
 	r.seq++
 	return result
@@ -7080,7 +7392,7 @@ func (r *rtl8720dn) rpc_wifi_verify_ssl_fingerprint(ssl_client uint32, fp string
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
@@ -7107,7 +7419,7 @@ func (r *rtl8720dn) rpc_wifi_verify_ssl_dn(ssl_client uint32, domain_name string
 	widx := 8
 
 	var result bool
-	result = binary.LittleEndian.Uint32(payload[widx:]) == 1
+	result = payload[widx] != 0
 
 	r.seq++
 	return result
