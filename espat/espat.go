@@ -21,7 +21,7 @@
 package espat // import "tinygo.org/x/drivers/espat"
 
 import (
-	"errors"
+	"bytes"
 	"fmt"
 	"machine"
 	"net"
@@ -391,7 +391,9 @@ func (d *Device) Reset() {
 // ReadSocket returns the data that has already been read in from the responses.
 func (d *Device) ReadSocket(b []byte) (n int, err error) {
 	// make sure no data in buffer
-	d.Response(300)
+	if len(d.data) == 0 {
+		d.readResponse(300, true, false)
+	}
 
 	count := len(b)
 	if len(b) >= len(d.data) {
@@ -409,72 +411,108 @@ func (d *Device) ReadSocket(b []byte) (n int, err error) {
 	return count, nil
 }
 
+// maxResponse is the largest amount of response text (including an
+// unprocessed +IPD frame, up to 2920 bytes) that will be buffered.
+const maxResponse = 8192
+
 // Response gets the next response bytes from the ESP8266/ESP32.
 // The call will retry for up to timeout milliseconds before returning nothing.
+// Any "+IPD" socket data that arrives is stripped out and stored for ReadSocket.
 func (d *Device) Response(timeout int) ([]byte, error) {
-	// read data
-	var size int
-	var start, end int
-	pause := 100 // pause to wait for 100 ms
-	retries := timeout / pause
+	return d.readResponse(timeout, false, false)
+}
+
+// readResponse reads until OK, ERROR or FAIL, or timeout ms. stopOnData returns
+// once socket data arrives. prompt waits for the AT+CIPSEND ">" instead of OK.
+func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, error) {
+	start := time.Now()
+	limit := time.Duration(timeout) * time.Millisecond
+	end := 0
 
 	for {
-		size = d.uart.Buffered()
+		if size := d.uart.Buffered(); size > 0 {
+			if end+size > len(d.response) {
+				if end+size > maxResponse {
+					return nil, errOverflow
+				}
+				nb := make([]byte, end+size)
+				copy(nb, d.response[:end])
+				d.response = nb
+			}
+			n, _ := d.uart.Read(d.response[end : end+size])
+			end += n
 
-		if size > 0 {
-			end += size
-			d.uart.Read(d.response[start:end])
-
-			// if "+IPD" then read socket data
-			if strings.Contains(string(d.response[:end]), "+IPD") {
-				// handle socket data
-				return nil, d.parseIPD(end)
+			// pull out any "+IPD" socket data
+			var got, partial bool
+			var err error
+			end, got, partial, err = d.parseIPD(end)
+			if err != nil {
+				return nil, err
 			}
 
-			// if "OK" then the command worked
-			if strings.Contains(string(d.response[:end]), "OK") {
-				return d.response[start:end], nil
-			}
+			// a +IPD frame is still arriving; its payload may contain
+			// anything, so don't look for a result yet.
+			if !partial {
+				if got && stopOnData {
+					return nil, nil
+				}
 
-			// if "Error" then the command failed
-			if strings.Contains(string(d.response[:end]), "ERROR") {
-				return d.response[start:end], errors.New("response error:" + string(d.response[start:end]))
-			}
+				resp := d.response[:end]
+				tail := bytes.TrimRight(resp, " \r\n")
 
-			// if anything else, then keep reading data in?
-			start = end
+				switch {
+				case prompt && bytes.HasSuffix(bytes.TrimRight(resp, " "), []byte(">")):
+					return resp, nil
+				case bytes.HasSuffix(tail, []byte("ERROR")), bytes.HasSuffix(tail, []byte("FAIL")):
+					return resp, withResp(errResponse, resp)
+				case !prompt && bytes.HasSuffix(tail, []byte("OK")):
+					return resp, nil
+				}
+			}
 		}
 
-		// wait longer?
-		retries--
-		if retries == 0 {
-			return nil, errors.New("response timeout error:" + string(d.response[start:end]))
+		if time.Since(start) >= limit {
+			return nil, withResp(errTimeout, d.response[:end])
 		}
 
-		time.Sleep(time.Duration(pause) * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-func (d *Device) parseIPD(end int) error {
-	// find the "+IPD," to get length
-	s := strings.Index(string(d.response[:end]), "+IPD,")
+// parseIPD moves complete "+IPD,<len>:<data>" frames from d.response[:end] to
+// d.data. partial reports a frame that has not fully arrived yet.
+func (d *Device) parseIPD(end int) (newEnd int, got, partial bool, err error) {
+	buf := d.response
+	for {
+		s := bytes.Index(buf[:end], []byte("+IPD,"))
+		if s < 0 {
+			return end, got, false, nil
+		}
 
-	// find the ":"
-	e := strings.Index(string(d.response[:end]), ":")
+		// find the ":" that ends the header
+		c := bytes.IndexByte(buf[s+5:end], ':')
+		if c < 0 {
+			return end, got, true, nil
+		}
+		c += s + 5
 
-	// find the data length
-	val := string(d.response[s+5 : e])
+		v, err := strconv.Atoi(string(buf[s+5 : c]))
+		if err != nil || v < 0 {
+			return end, got, false, errMalformed
+		}
 
-	// TODO: verify count
-	v, err := strconv.Atoi(val)
-	if err != nil {
-		// not expected data here. what to do?
-		return err
+		if c+1+v > end {
+			return end, got, true, nil
+		}
+
+		// load up the socket data
+		d.data = append(d.data, buf[c+1:c+1+v]...)
+
+		// remove the frame from the response
+		copy(buf[s:], buf[c+1+v:end])
+		end -= c + 1 + v - s
+		got = true
 	}
-
-	// load up the socket data
-	d.data = append(d.data, d.response[e+1:e+1+v]...)
-	return nil
 }
 
 // IsSocketDataAvailable returns of there is socket data available
