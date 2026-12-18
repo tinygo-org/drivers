@@ -16,6 +16,7 @@ type mockSerialPort struct {
 	infiniteByteVal byte
 	infiniteFrame   []byte
 	onWriteRx       []byte
+	onWriteQueue    [][]byte
 	readErr         error
 	writeErr        error
 }
@@ -26,6 +27,10 @@ func (m *mockSerialPort) Write(p []byte) (int, error) {
 	}
 	if len(m.onWriteRx) > 0 {
 		m.rxData = append(m.rxData, m.onWriteRx...)
+	}
+	if len(m.onWriteQueue) > 0 {
+		m.rxData = append(m.rxData, m.onWriteQueue[0]...)
+		m.onWriteQueue = m.onWriteQueue[1:]
 	}
 	return m.txBuf.Write(p)
 }
@@ -44,8 +49,10 @@ func (m *mockSerialPort) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	if m.infiniteByte {
-		p[0] = m.infiniteByteVal
-		return 1, nil
+		for i := range p {
+			p[i] = m.infiniteByteVal
+		}
+		return len(p), nil
 	}
 	if len(m.infiniteFrame) > 0 {
 		m.rxData = append(m.rxData, m.infiniteFrame...)
@@ -320,6 +327,31 @@ func TestDiscard(t *testing.T) {
 	if port.rxPos != len(port.rxData) {
 		t.Errorf("Discard() read %d bytes, want %d", port.rxPos, len(port.rxData))
 	}
+
+	port = &mockSerialPort{infiniteByte: true, infiniteByteVal: 0xAA}
+	dev = newTestDevice(port)
+	dev.Discard()
+}
+
+func TestFolderTrackCounts(t *testing.T) {
+	port := &mockSerialPort{
+		rxData: []byte{0xFF, 0x00},
+		onWriteQueue: [][]byte{
+			makeFrame(GetFolderTrackCount, 5),
+			makeFrame(ErrorCondition, ErrorTrackNotFound),
+			makeFrame(GetFolderTrackCount, 8),
+		},
+	}
+	dev := newTestDevice(port)
+	var counts [3]uint16
+	total := dev.FolderTrackCounts(counts[:])
+	if total != 13 {
+		t.Fatalf("FolderTrackCounts() total = %d, want 13", total)
+	}
+	want := [3]uint16{5, 0, 8}
+	if counts != want {
+		t.Fatalf("FolderTrackCounts() counts = %v, want %v", counts, want)
+	}
 }
 
 func TestCheckTrackStatus(t *testing.T) {
@@ -345,5 +377,68 @@ func TestCheckTrackStatus(t *testing.T) {
 				t.Errorf("CheckTrackStatus() = 0x%x, want 0x%x", got, tc.want)
 			}
 		})
+	}
+}
+
+type allocFreePort struct {
+	rx          [FrameSize]byte
+	rxPos       int
+	autoRespond bool
+}
+
+func (p *allocFreePort) Write(b []byte) (int, error) {
+	if p.autoRespond {
+		p.rxPos = 0
+	}
+	return len(b), nil
+}
+
+func (p *allocFreePort) Read(b []byte) (int, error) {
+	if p.rxPos >= len(p.rx) {
+		return 0, nil
+	}
+	n := copy(b, p.rx[p.rxPos:])
+	p.rxPos += n
+	return n, nil
+}
+
+func TestZeroAllocations(t *testing.T) {
+	port := &allocFreePort{autoRespond: true}
+	copy(port.rx[:], makeFrame(GetVolume, 15))
+	dev := New(port, DebugQuiet)
+	dev.minDelayOnWrite = 0
+	dev.readTimeout = 20 * time.Millisecond
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		dev.SetVolume(15)
+	}); allocs != 0 {
+		t.Errorf("SetVolume allocs = %v, want 0", allocs)
+	}
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		if _, ok := dev.GetVolume(); !ok {
+			t.Fatal("GetVolume failed")
+		}
+	}); allocs != 0 {
+		t.Errorf("GetVolume allocs = %v, want 0", allocs)
+	}
+
+	copy(port.rx[:], makeFrame(GetStatus, 0x0201))
+	if allocs := testing.AllocsPerRun(100, func() {
+		if _, _, ok := dev.QueryStatus(); !ok {
+			t.Fatal("QueryStatus failed")
+		}
+	}); allocs != 0 {
+		t.Errorf("QueryStatus allocs = %v, want 0", allocs)
+	}
+
+	copy(port.rx[:], makeFrame(GetFolderTrackCount, 4))
+	var counts [1]uint16
+	if allocs := testing.AllocsPerRun(100, func() {
+		if total := dev.FolderTrackCounts(counts[:]); total != 4 {
+			t.Fatalf("FolderTrackCounts() = %d, want 4", total)
+		}
+	}); allocs != 0 {
+		t.Errorf("FolderTrackCounts allocs = %v, want 0", allocs)
 	}
 }

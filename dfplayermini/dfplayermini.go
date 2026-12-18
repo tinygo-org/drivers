@@ -5,6 +5,7 @@
 package dfplayermini // import "tinygo.org/x/drivers/dfplayermini"
 
 import (
+	"runtime"
 	"time"
 )
 
@@ -102,6 +103,10 @@ const (
 	delayOnWrite          = time.Millisecond * 80
 	defaultReadTimeout    = time.Millisecond * 500
 	defaultStorageTimeout = time.Second * 3
+
+	maxDiscardReads  = 64
+	maxSkippedFrames = 16
+	maxNoiseBytes    = 1024
 
 	DebugQuiet  = 0
 	DebugLevel1 = 1
@@ -443,31 +448,37 @@ func (d *Device) GetFolderCount() (uint16, bool) {
 	return d.queryExpected(GetFolderCount, 0, 0)
 }
 
-// Discard drains any pending unread bytes from the serial port.
+// Discard drains pending unread bytes from the serial port.
 func (d *Device) Discard() {
-	for {
-		n, err := d.port.Read(d.tempRx[:])
+	for retries := maxDiscardReads; retries > 0; retries-- {
+		n, err := d.port.Read(d.rx[:])
 		if n == 0 || err != nil {
-			break
+			return
 		}
+		runtime.Gosched()
 	}
 }
 
-// BuildFolderPlaylist enumerates folders 1 to 99 and returns a folder track count map and total track count.
-func (d *Device) BuildFolderPlaylist() (map[uint8]uint16, uint16) {
+// FolderTrackCounts queries numbered folders starting at 1 into dst (dst[0] is folder 1)
+// up to 99 folders and returns the total track count.
+func (d *Device) FolderTrackCounts(dst []uint16) uint16 {
 	d.Discard()
+	limit := len(dst)
+	if limit > 99 {
+		limit = 99
+	}
 	var total uint16
-	pl := make(map[uint8]uint16, 0)
-	var folder uint8
-	for folder = 1; folder < 100; folder++ {
-		files, ok := d.GetFolderTrackCount(uint8(folder))
+	for i := 0; i < limit; i++ {
+		files, ok := d.GetFolderTrackCount(uint8(i + 1))
 		if ok {
-			total = total + files
-			pl[folder] = files
+			dst[i] = files
+			total += files
+		} else {
+			dst[i] = 0
 		}
 	}
 	d.Discard()
-	return pl, total
+	return total
 }
 
 // CheckTrackStatus polls QueryStatus and returns TrackPlaying, TrackPaused, TrackStopped,
@@ -528,18 +539,29 @@ func (d *Device) WaitStorageReady(timeout time.Duration) bool {
 	if timeout <= 0 {
 		timeout = defaultStorageTimeout
 	}
+	const pollInterval = 100 * time.Millisecond
 	deadline := time.Now().Add(timeout)
+	maxRetries := int(timeout/pollInterval) + 2
+	if maxRetries < 10 {
+		maxRetries = 10
+	}
 	d.Discard()
-	for {
+	for retries := maxRetries; retries > 0; retries-- {
 		_, ok := d.GetOnlineStorage()
 		if ok {
 			return true
 		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return false
 		}
-		time.Sleep(time.Millisecond * 100)
+		if remaining < pollInterval {
+			time.Sleep(remaining)
+		} else {
+			time.Sleep(pollInterval)
+		}
 	}
+	return false
 }
 
 func (d *Device) query(cmd, msb, lsb uint8) (uint8, uint16, bool) {
@@ -568,7 +590,7 @@ func (d *Device) queryExpected(cmd, msb, lsb uint8) (uint16, bool) {
 	}
 
 	deadline := time.Now().Add(d.readTimeout)
-	for {
+	for retries := maxSkippedFrames; retries > 0; retries-- {
 		respCmd, param, valid := d.readMp3Response(deadline)
 		if !valid {
 			return 0, false
@@ -580,6 +602,7 @@ func (d *Device) queryExpected(cmd, msb, lsb uint8) (uint16, bool) {
 			return 0, false
 		}
 	}
+	return 0, false
 }
 
 func (d *Device) write() error {
@@ -595,21 +618,35 @@ func (d *Device) write() error {
 		}
 		return err
 	}
-	time.Sleep(d.minDelayOnWrite)
+	if d.minDelayOnWrite > 0 {
+		time.Sleep(d.minDelayOnWrite)
+	}
 	return nil
 }
 
-// readMp3Response reads a frame byte by byte for TinyGo UART compatibility.
+// readMp3Response reads and validates one 10-byte response frame before deadline.
 func (d *Device) readMp3Response(deadline time.Time) (uint8, uint16, bool) {
 	for i := range d.rx {
 		d.rx[i] = 0
 	}
+	maxEmptyReads := int(time.Until(deadline)/time.Millisecond) + 16
+	if maxEmptyReads < 16 {
+		maxEmptyReads = 16
+	}
+	emptyReads := 0
+	noiseBytes := 0
 	byteCount := 0
-	for byteCount < FrameSize {
+	for byteCount < FrameSize && emptyReads < maxEmptyReads && noiseBytes < maxNoiseBytes {
 		if time.Now().After(deadline) {
 			return 0, 0, false
 		}
-		n, err := d.port.Read(d.tempRx[:])
+		var n int
+		var err error
+		if byteCount < 3 {
+			n, err = d.port.Read(d.tempRx[:])
+		} else {
+			n, err = d.port.Read(d.rx[byteCount:FrameSize])
+		}
 		if err != nil {
 			if d.debug > 0 {
 				println("rx err:", err.Error())
@@ -617,38 +654,52 @@ func (d *Device) readMp3Response(deadline time.Time) (uint8, uint16, bool) {
 			return 0, 0, false
 		}
 		if n == 0 {
+			emptyReads++
 			time.Sleep(time.Millisecond)
+			continue
+		}
+		if byteCount >= 3 {
+			byteCount += n
 			continue
 		}
 		b := d.tempRx[0]
 		switch byteCount {
 		case FrameStartByteOffset:
 			if b != StartByte {
+				noiseBytes++
+				runtime.Gosched()
 				continue
 			}
 		case FrameVersionOffset:
 			if b != Version {
+				noiseBytes++
 				if b == StartByte {
 					d.rx[0] = StartByte
 					byteCount = 1
 				} else {
 					byteCount = 0
 				}
+				runtime.Gosched()
 				continue
 			}
 		case FrameLengthOffset:
 			if b != Length {
+				noiseBytes++
 				if b == StartByte {
 					d.rx[0] = StartByte
 					byteCount = 1
 				} else {
 					byteCount = 0
 				}
+				runtime.Gosched()
 				continue
 			}
 		}
 		d.rx[byteCount] = b
 		byteCount++
+	}
+	if byteCount < FrameSize {
+		return 0, 0, false
 	}
 
 	if d.debug >= 2 {
@@ -709,7 +760,9 @@ func printHex(prefix string, b []byte) {
 	const hexDigits = "0123456789abcdef"
 	print(prefix)
 	for _, v := range b {
-		print(string(hexDigits[v>>4]), string(hexDigits[v&0x0f]))
+		hi := v >> 4
+		lo := v & 0x0f
+		print(hexDigits[hi:hi+1], hexDigits[lo:lo+1])
 	}
 	println()
 }
