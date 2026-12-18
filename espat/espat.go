@@ -196,6 +196,9 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	case netdev.IPPROTO_UDP:
 		err = d.ConnectUDPSocket(addr, rport, lport)
 	case netdev.IPPROTO_TLS:
+		if host == "" {
+			host = addr
+		}
 		err = d.ConnectSSLSocket(host, rport)
 	}
 
