@@ -64,7 +64,7 @@ func (d *Device) GetClientIP() (string, error) {
 // SetClientIP sets the ESP8266/ESP32 current client IP addess when connected to an Access Point.
 func (d *Device) SetClientIP(ipaddr string) error {
 	val := "\"" + ipaddr + "\""
-	d.Set(ConnectAP, val)
+	d.Set(SetStationIP, val)
 	_, err := d.Response(500)
 	return err
 }
