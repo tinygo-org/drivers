@@ -96,9 +96,13 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 	// Connect to Wifi AP
 	fmt.Printf("Connecting to Wifi SSID '%s'...", params.Ssid)
 
-	d.SetWifiMode(WifiModeClient)
+	err := d.SetWifiMode(WifiModeClient)
+	if err != nil {
+		fmt.Printf("FAILED\r\n")
+		return err
+	}
 
-	err := d.ConnectToAP(params.Ssid, params.Passphrase, 10 /* secs */)
+	err = d.ConnectToAP(params.Ssid, params.Passphrase, 10 /* secs */)
 	if err != nil {
 		fmt.Printf("FAILED\r\n")
 		return err
