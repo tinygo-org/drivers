@@ -4,6 +4,7 @@ package dfplayermini // import "tinygo.org/x/drivers/dfplayermini"
 
 import (
 	"errors"
+	"io"
 	"runtime"
 	"time"
 )
@@ -124,10 +125,6 @@ const (
 
 	statusSleepMSB = 0x10
 
-	delayOnWrite          = 80 * time.Millisecond
-	defaultReadTimeout    = 500 * time.Millisecond
-	defaultStorageTimeout = 3 * time.Second
-
 	maxDiscardReads  = 64
 	maxSkippedFrames = 16
 	maxNoiseBytes    = 1024
@@ -137,6 +134,7 @@ var (
 	ErrTimeout         = errors.New("dfplayermini timeout")
 	ErrChecksum        = errors.New("dfplayermini invalid checksum")
 	ErrInvalidFrame    = errors.New("dfplayermini invalid frame")
+	ErrInvalidConfig   = errors.New("dfplayermini invalid config")
 	ErrInvalidVolume   = errors.New("dfplayermini volume out of range")
 	ErrInvalidEQ       = errors.New("dfplayermini invalid EQ mode")
 	ErrInvalidGain     = errors.New("dfplayermini gain out of range")
@@ -158,15 +156,55 @@ var (
 	ErrModuleUnknown   = errors.New("dfplayermini unknown module error")
 )
 
-// SerialPort abstracts a serial connection to the module.
-type SerialPort interface {
-	Read(p []byte) (n int, err error)
-	Write(p []byte) (n int, err error)
+// Config holds the DFPlayer Mini configuration applied by Configure.
+type Config struct {
+	Source         PlaybackSource
+	Volume         uint8
+	EQ             EQ
+	DAC            bool
+	GainEnable     bool
+	Gain           uint8
+	Reset          bool
+	WriteDelay     time.Duration
+	ReadTimeout    time.Duration
+	StorageTimeout time.Duration
+}
+
+// DefaultConfig contains the recommended DFPlayer Mini configuration.
+var DefaultConfig = Config{
+	Source:         SourceSD,
+	Volume:         15,
+	EQ:             EQNormal,
+	DAC:            true,
+	Reset:          true,
+	WriteDelay:     80 * time.Millisecond,
+	ReadTimeout:    500 * time.Millisecond,
+	StorageTimeout: 3 * time.Second,
+}
+
+// Validate checks that all configuration values are within valid datasheet ranges.
+func (c Config) Validate() error {
+	if c.Source != 0 && c.Source != SourceUSB && c.Source != SourceSD {
+		return ErrInvalidSource
+	}
+	if c.Volume > MaxVolume {
+		return ErrInvalidVolume
+	}
+	if c.EQ > EQBass {
+		return ErrInvalidEQ
+	}
+	if c.Gain > MaxGain {
+		return ErrInvalidGain
+	}
+	if c.WriteDelay < 0 || c.ReadTimeout < 0 || c.StorageTimeout < 0 {
+		return ErrInvalidConfig
+	}
+	return nil
 }
 
 // Device wraps a serial connection to a DFPlayer Mini module.
 type Device struct {
-	port            SerialPort
+	port            io.ReadWriter
 	minDelayOnWrite time.Duration
 	readTimeout     time.Duration
 	rx              [frameSize]byte
@@ -174,23 +212,76 @@ type Device struct {
 	tempRx          [1]byte
 }
 
-// New creates and initializes a DFPlayer Mini device.
-func New(port SerialPort) Device {
-	dev := Device{}
-	dev.Init(port)
-	return dev
-}
-
-// Init initializes internal data structures.
-func (d *Device) Init(port SerialPort) {
-	d.minDelayOnWrite = delayOnWrite
-	d.readTimeout = defaultReadTimeout
-	d.port = port
+// New returns a new DFPlayer Mini device without performing I/O.
+func New(port io.ReadWriter) *Device {
+	d := &Device{
+		port:            port,
+		minDelayOnWrite: DefaultConfig.WriteDelay,
+		readTimeout:     DefaultConfig.ReadTimeout,
+	}
 	d.tx[frameStartOffset] = startByte
 	d.tx[frameVersionOffset] = versionByte
 	d.tx[frameLengthOffset] = lengthByte
 	d.tx[frameFeedbackOffset] = feedbackNotRequired
 	d.tx[frameEndOffset] = endByte
+	return d
+}
+
+// Configure validates and applies the configuration to the module.
+func (d *Device) Configure(cfg Config) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if cfg.WriteDelay > 0 {
+		d.minDelayOnWrite = cfg.WriteDelay
+	} else {
+		d.minDelayOnWrite = DefaultConfig.WriteDelay
+	}
+	if cfg.ReadTimeout > 0 {
+		d.readTimeout = cfg.ReadTimeout
+	} else {
+		d.readTimeout = DefaultConfig.ReadTimeout
+	}
+	storageTimeout := cfg.StorageTimeout
+	if storageTimeout == 0 {
+		storageTimeout = DefaultConfig.StorageTimeout
+	}
+
+	if cfg.Reset {
+		if err := d.Reset(); err != nil {
+			return err
+		}
+		if err := d.WaitStorageReady(storageTimeout); err != nil {
+			return err
+		}
+	}
+	if cfg.Source != 0 {
+		if err := d.SelectPlaybackSource(cfg.Source); err != nil {
+			return err
+		}
+	}
+	if err := d.SetVolume(cfg.Volume); err != nil {
+		return err
+	}
+	if err := d.SetEQ(cfg.EQ); err != nil {
+		return err
+	}
+	if cfg.DAC {
+		if err := d.StartDAC(); err != nil {
+			return err
+		}
+	} else {
+		if err := d.StopDAC(); err != nil {
+			return err
+		}
+	}
+	return d.SetAmplificationGain(cfg.GainEnable, cfg.Gain)
+}
+
+// Connected reports whether the module responds to a status query.
+func (d *Device) Connected() bool {
+	_, err := d.GetVolume()
+	return err == nil
 }
 
 // PlayNextTrack plays the next track in the internal track list.
@@ -515,7 +606,7 @@ func (d *Device) FolderTrackCounts(dst []uint16) uint16 {
 // WaitStorageReady waits up to timeout for online storage to be reported after a reset.
 func (d *Device) WaitStorageReady(timeout time.Duration) error {
 	if timeout <= 0 {
-		timeout = defaultStorageTimeout
+		timeout = DefaultConfig.StorageTimeout
 	}
 	const pollInterval = 100 * time.Millisecond
 	deadline := time.Now().Add(timeout)

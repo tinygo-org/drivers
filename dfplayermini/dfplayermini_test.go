@@ -82,11 +82,79 @@ func makeFrame(cmd uint8, param uint16) []byte {
 	return frame
 }
 
-func newTestDevice(port *mockSerialPort) Device {
+func newTestDevice(port *mockSerialPort) *Device {
 	dev := New(port)
 	dev.minDelayOnWrite = 0
 	dev.readTimeout = 20 * time.Millisecond
 	return dev
+}
+
+func TestConfigValidateAndConfigure(t *testing.T) {
+	if err := DefaultConfig.Validate(); err != nil {
+		t.Fatalf("DefaultConfig.Validate() = %v, want nil", err)
+	}
+
+	invalidConfigs := []struct {
+		name string
+		cfg  Config
+		want error
+	}{
+		{"invalid source", Config{Source: 3}, ErrInvalidSource},
+		{"invalid volume", Config{Volume: MaxVolume + 1}, ErrInvalidVolume},
+		{"invalid EQ", Config{EQ: EQBass + 1}, ErrInvalidEQ},
+		{"invalid gain", Config{Gain: MaxGain + 1}, ErrInvalidGain},
+		{"negative write delay", Config{WriteDelay: -time.Millisecond}, ErrInvalidConfig},
+		{"negative read timeout", Config{ReadTimeout: -time.Millisecond}, ErrInvalidConfig},
+		{"negative storage timeout", Config{StorageTimeout: -time.Millisecond}, ErrInvalidConfig},
+	}
+
+	for _, tc := range invalidConfigs {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.cfg.Validate(); !errors.Is(err, tc.want) {
+				t.Errorf("Validate() = %v, want %v", err, tc.want)
+			}
+			port := &mockSerialPort{}
+			dev := newTestDevice(port)
+			if err := dev.Configure(tc.cfg); !errors.Is(err, tc.want) {
+				t.Errorf("Configure() = %v, want %v", err, tc.want)
+			}
+			if port.txBuf.Len() != 0 {
+				t.Errorf("Configure() with invalid config wrote %x", port.txBuf.Bytes())
+			}
+		})
+	}
+
+	port := &mockSerialPort{
+		onWriteRx: makeFrame(cmdQueryStorage, uint16(StorageSD)),
+	}
+	dev := New(port)
+	cfg := Config{
+		Source:         SourceSD,
+		Volume:         12,
+		EQ:             EQBass,
+		DAC:            true,
+		GainEnable:     true,
+		Gain:           4,
+		Reset:          true,
+		WriteDelay:     time.Microsecond,
+		ReadTimeout:    20 * time.Millisecond,
+		StorageTimeout: 50 * time.Millisecond,
+	}
+	if err := dev.Configure(cfg); err != nil {
+		t.Fatalf("Configure() = %v, want nil", err)
+	}
+
+	var want []byte
+	want = append(want, makeFrame(cmdReset, 0)...)
+	want = append(want, makeFrame(cmdQueryStorage, 0)...)
+	want = append(want, makeFrame(cmdPlaybackSource, uint16(SourceSD))...)
+	want = append(want, makeFrame(cmdVolume, 12)...)
+	want = append(want, makeFrame(cmdEQ, uint16(EQBass))...)
+	want = append(want, makeFrame(cmdDAC, 0)...)
+	want = append(want, makeFrame(cmdAmplificationGain, 0x0104)...)
+	if !bytes.Equal(port.txBuf.Bytes(), want) {
+		t.Errorf("Configure() tx = %x, want %x", port.txBuf.Bytes(), want)
+	}
 }
 
 func TestCommandFrames(t *testing.T) {
@@ -129,7 +197,7 @@ func TestCommandFrames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			port := &mockSerialPort{}
 			dev := newTestDevice(port)
-			if err := tc.call(&dev); err != nil {
+			if err := tc.call(dev); err != nil {
 				t.Fatalf("%s() = %v, want nil", tc.name, err)
 			}
 
@@ -189,9 +257,21 @@ func TestInvalidArgumentsDoNotWrite(t *testing.T) {
 	}
 }
 
-func TestQueries(t *testing.T) {
+func TestQueriesAndConnected(t *testing.T) {
 	port := &mockSerialPort{rxData: makeFrame(cmdGetVolume, 20)}
 	dev := newTestDevice(port)
+	if !dev.Connected() {
+		t.Fatal("expected Connected() to return true")
+	}
+
+	port = &mockSerialPort{}
+	dev = newTestDevice(port)
+	if dev.Connected() {
+		t.Fatal("expected Connected() to return false on timeout")
+	}
+
+	port = &mockSerialPort{rxData: makeFrame(cmdGetVolume, 20)}
+	dev = newTestDevice(port)
 	vol, err := dev.GetVolume()
 	if err != nil || vol != 20 {
 		t.Fatalf("GetVolume() = (%d, %v), want (20, nil)", vol, err)

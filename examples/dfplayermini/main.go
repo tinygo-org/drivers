@@ -24,29 +24,15 @@ func main() {
 
 	player := df.New(mp3Serial)
 
-	if err := player.Reset(); err != nil {
-		panic(err)
-	}
-	time.Sleep(1500 * time.Millisecond)
-	if err := player.WaitStorageReady(2 * time.Second); err != nil {
-		panic(err)
-	}
-	if err := player.SelectPlaybackSource(df.SourceSD); err != nil {
-		panic(err)
-	}
-	if err := player.SetVolume(3); err != nil {
-		panic(err)
-	}
-	if err := player.SetEQ(df.EQBass); err != nil {
+	cfg := df.DefaultConfig
+	cfg.Volume = 3
+	cfg.EQ = df.EQBass
+	cfg.GainEnable = true
+	cfg.Gain = 2
+	if err := player.Configure(cfg); err != nil {
 		panic(err)
 	}
 	if err := player.StopRepeatPlayback(); err != nil {
-		panic(err)
-	}
-	if err := player.StartDAC(); err != nil {
-		panic(err)
-	}
-	if err := player.SetAmplificationGain(true, 2); err != nil {
 		panic(err)
 	}
 	if err := player.PlayFolderTrack(1, 1); err != nil {
