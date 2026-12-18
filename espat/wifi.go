@@ -9,7 +9,7 @@ const (
 	WifiModeAP     = 2
 	WifiModeDual   = 3
 
-	WifiAPSecurityOpen         = 1
+	WifiAPSecurityOpen         = 0
 	WifiAPSecurityWPA_PSK      = 2
 	WifiAPSecurityWPA2_PSK     = 3
 	WifiAPSecurityWPA_WPA2_PSK = 4
