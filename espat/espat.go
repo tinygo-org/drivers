@@ -92,6 +92,9 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 
 	fmt.Printf("CONNECTED\r\n")
 
+	// The echoed command can hold the passphrase, so keep it out of responses.
+	d.Echo(false)
+
 	// Connect to Wifi AP
 	fmt.Printf("Connecting to Wifi SSID '%s'...", params.Ssid)
 
