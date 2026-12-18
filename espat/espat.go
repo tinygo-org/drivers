@@ -144,12 +144,13 @@ func (d *Device) Addr() (netip.Addr, error) {
 	}
 	prefix := "+CIPSTA:ip:"
 	for _, line := range strings.Split(resp, "\n") {
-		if ok := strings.HasPrefix(line, prefix); ok {
-			ip := line[len(prefix)+1 : len(line)-2]
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, prefix) {
+			ip := strings.Trim(line[len(prefix):], `"`)
 			return netip.ParseAddr(ip)
 		}
 	}
-	return netip.Addr{}, fmt.Errorf("Error getting IP address")
+	return netip.Addr{}, errNoAddr
 }
 
 func (d *Device) Socket(domain int, stype int, protocol int) (int, error) {

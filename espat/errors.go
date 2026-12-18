@@ -7,6 +7,7 @@ const (
 	errResponse  errCode = "espat: command failed"
 	errOverflow  errCode = "espat: response too long"
 	errMalformed errCode = "espat: malformed +IPD header"
+	errNoAddr    errCode = "espat: no IP address"
 	errDNS       errCode = "espat: DNS lookup failed"
 )
 
