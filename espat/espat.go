@@ -199,21 +199,26 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	var rport = strconv.Itoa(int(ip.Port()))
 	var lport = strconv.Itoa(int(d.socket.laddr.Port()))
 
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	// discard any data left over from a previous connection
+	d.data = d.data[:0]
+
 	switch d.socket.protocol {
 	case netdev.IPPROTO_TCP:
 		err = d.ConnectTCPSocket(addr, rport)
 	case netdev.IPPROTO_UDP:
 		err = d.ConnectUDPSocket(addr, rport, lport)
 	case netdev.IPPROTO_TLS:
+		if host == "" {
+			host = addr
+		}
 		err = d.ConnectSSLSocket(host, rport)
 	}
 
 	if err != nil {
-		if host == "" {
-			return fmt.Errorf("Connect to %s timed out", ip)
-		} else {
-			return fmt.Errorf("Connect to %s:%d timed out", host, ip.Port())
-		}
+		return err
 	}
 
 	return nil
@@ -316,6 +321,7 @@ func (d *Device) Close(sockfd int) error {
 	defer d.mu.Unlock()
 
 	d.socket.inUse = false
+	d.data = d.data[:0]
 	return d.DisconnectSocket()
 }
 
