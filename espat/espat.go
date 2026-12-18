@@ -200,11 +200,7 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	}
 
 	if err != nil {
-		if host == "" {
-			return fmt.Errorf("Connect to %s timed out", ip)
-		} else {
-			return fmt.Errorf("Connect to %s:%d timed out", host, ip.Port())
-		}
+		return err
 	}
 
 	return nil
