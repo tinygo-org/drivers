@@ -14,9 +14,25 @@ const (
 	TCPTransferModeUnvarnished = 1
 )
 
+// quote returns s as a quoted AT string parameter. The AT command set needs
+// double quote, comma and backslash escaped with a backslash.
+func quote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"', ',', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 // GetDNS returns the IP address for a domain name.
 func (d *Device) GetDNS(domain string) (string, error) {
-	d.Set(TCPDNSLookup, "\""+domain+"\"")
+	d.Set(TCPDNSLookup, quote(domain))
 	resp, err := d.Response(1000)
 	if err != nil {
 		return "", err
@@ -67,7 +83,7 @@ func (d *Device) ConnectUDPSocket(addr, sendport, listenport string) error {
 // Currently only supports single connection mode.
 func (d *Device) ConnectSSLSocket(addr, port string) error {
 	protocol := "SSL"
-	val := "\"" + protocol + "\",\"" + addr + "\"," + port + ",120"
+	val := "\"" + protocol + "\"," + quote(addr) + "," + port + ",120"
 	d.Set(TCPConnect, val)
 	// this operation takes longer, so wait up to 6 seconds to complete.
 	_, err := d.Response(6000)

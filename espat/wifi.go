@@ -40,7 +40,7 @@ func (d *Device) GetConnectedAP() ([]byte, error) {
 // ConnectToAP connects the ESP8266/ESP32 to an access point.
 // ws is the number of seconds to wait for connection.
 func (d *Device) ConnectToAP(ssid, pwd string, ws int) error {
-	val := "\"" + ssid + "\",\"" + pwd + "\""
+	val := quote(ssid) + "," + quote(pwd)
 	d.Set(ConnectAP, val)
 
 	_, err := d.Response(ws * 1000)
@@ -84,7 +84,7 @@ func (d *Device) GetAPConfig() (string, error) {
 func (d *Device) SetAPConfig(ssid, pwd string, ch, security int) error {
 	chval := strconv.Itoa(ch)
 	ecnval := strconv.Itoa(security)
-	val := "\"" + ssid + "\",\"" + pwd + "\"," + chval + "," + ecnval
+	val := quote(ssid) + "," + quote(pwd) + "," + chval + "," + ecnval
 	d.Set(SoftAPConfigCurrent, val)
 	_, err := d.Response(1000)
 	return err
@@ -127,7 +127,7 @@ func (d *Device) GetAPConfigFlash() (string, error) {
 func (d *Device) SetAPConfigFlash(ssid, pwd string, ch, security int) error {
 	chval := strconv.Itoa(ch)
 	ecnval := strconv.Itoa(security)
-	val := "\"" + ssid + "\",\"" + pwd + "\"," + chval + "," + ecnval
+	val := quote(ssid) + "," + quote(pwd) + "," + chval + "," + ecnval
 	d.Set(SoftAPConfigFlash, val)
 	_, err := d.Response(1000)
 	return err
