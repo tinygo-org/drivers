@@ -86,9 +86,12 @@ func (d *Device) ConnectUDPSocket(addr, sendport, listenport string) error {
 func (d *Device) ConnectSSLSocket(addr, port string) error {
 	protocol := "SSL"
 	val := "\"" + protocol + "\"," + quote(addr) + "," + port + ",120"
-	d.Set(TCPConnect, val)
+	err := d.Set(TCPConnect, val)
+	if err != nil {
+		return err
+	}
 	// this operation takes longer, so wait up to 6 seconds to complete.
-	_, err := d.Response(6000)
+	_, err = d.Response(6000)
 	if err != nil {
 		return err
 	}
