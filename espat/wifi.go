@@ -9,7 +9,7 @@ const (
 	WifiModeAP     = 2
 	WifiModeDual   = 3
 
-	WifiAPSecurityOpen         = 1
+	WifiAPSecurityOpen         = 0
 	WifiAPSecurityWPA_PSK      = 2
 	WifiAPSecurityWPA2_PSK     = 3
 	WifiAPSecurityWPA_WPA2_PSK = 4
@@ -64,7 +64,7 @@ func (d *Device) GetClientIP() (string, error) {
 // SetClientIP sets the ESP8266/ESP32 current client IP addess when connected to an Access Point.
 func (d *Device) SetClientIP(ipaddr string) error {
 	val := "\"" + ipaddr + "\""
-	d.Set(ConnectAP, val)
+	d.Set(SetStationIP, val)
 	_, err := d.Response(500)
 	return err
 }
