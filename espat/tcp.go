@@ -139,18 +139,15 @@ func (d *Device) GetTCPTransferMode() ([]byte, error) {
 // StartSocketSend gets the ESP8266/ESP32 ready to receive TCP/UDP socket data.
 func (d *Device) StartSocketSend(size int) error {
 	val := strconv.Itoa(size)
-	d.Set(TCPSend, val)
-
-	// when ">" is received, it indicates
-	// ready to receive data
-	r, err := d.Response(2000)
+	err := d.Set(TCPSend, val)
 	if err != nil {
 		return err
 	}
-	if strings.Contains(string(r), ">") {
-		return nil
-	}
-	return errors.New("StartSocketSend error:" + string(r))
+
+	// when ">" is received, it indicates
+	// ready to receive data
+	_, err = d.readResponse(2000, false, true)
+	return err
 }
 
 // EndSocketSend tell the ESP8266/ESP32 the TCP/UDP socket data sending is complete,
