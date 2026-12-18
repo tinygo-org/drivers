@@ -243,11 +243,12 @@ func (d *Device) sendChunk(sockfd int, buf []byte, deadline time.Time) (int, err
 	if err != nil {
 		return -1, err
 	}
-	_, err = d.Response(1000)
+	// wait for "SEND OK" (or "SEND FAIL")
+	_, err = d.Response(5000)
 	if err != nil {
 		return -1, err
 	}
-	return n, err
+	return n, nil
 }
 
 func (d *Device) Send(sockfd int, buf []byte, flags int, deadline time.Time) (int, error) {
