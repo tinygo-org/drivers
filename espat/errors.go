@@ -7,6 +7,8 @@ const (
 	errResponse  errCode = "espat: command failed"
 	errOverflow  errCode = "espat: response too long"
 	errMalformed errCode = "espat: malformed +IPD header"
+	errNoAddr    errCode = "espat: no IP address"
+	errDNS       errCode = "espat: DNS lookup failed"
 )
 
 const (
@@ -17,6 +19,9 @@ const (
 	// ErrResponse is returned when the ESP8266/ESP32 answered a command
 	// with ERROR or FAIL.
 	ErrResponse = errResponse
+
+	// ErrDNS is returned when a hostname lookup did not return an address.
+	ErrDNS = errDNS
 )
 
 func (e errCode) Error() string { return string(e) }
