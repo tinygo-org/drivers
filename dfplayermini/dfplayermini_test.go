@@ -65,29 +65,25 @@ func (m *mockSerialPort) Read(p []byte) (int, error) {
 
 func makeFrame(cmd uint8, param uint16) []byte {
 	frame := []byte{
-		StartByte,
-		Version,
-		Length,
+		startByte,
+		versionByte,
+		lengthByte,
 		cmd,
-		FeedbackNotRequired,
+		feedbackNotRequired,
 		uint8(param >> 8),
 		uint8(param & 0xFF),
 		0,
 		0,
-		EndByte,
+		endByte,
 	}
-	var sum uint16
-	for i := 1; i <= 6; i++ {
-		sum += uint16(frame[i])
-	}
-	csum := 0xffff - sum + 1
-	frame[FrameChecksumMSBOffset] = uint8(csum >> 8)
-	frame[FrameChecksumLSBOffset] = uint8(csum & 0xFF)
+	csum := computeChecksum(frame)
+	frame[frameChecksumMSBOffset] = uint8(csum >> 8)
+	frame[frameChecksumLSBOffset] = uint8(csum & 0xFF)
 	return frame
 }
 
 func newTestDevice(port *mockSerialPort) Device {
-	dev := New(port, DebugQuiet)
+	dev := New(port)
 	dev.minDelayOnWrite = 0
 	dev.readTimeout = 20 * time.Millisecond
 	return dev
@@ -96,44 +92,46 @@ func newTestDevice(port *mockSerialPort) Device {
 func TestCommandFrames(t *testing.T) {
 	tests := []struct {
 		name  string
-		call  func(d *Device)
+		call  func(d *Device) error
 		cmd   uint8
 		param uint16
 	}{
-		{"PlayNextTrack", func(d *Device) { d.PlayNextTrack() }, PlayNextTrack, 0},
-		{"PlayPreviousTrack", func(d *Device) { d.PlayPreviousTrack() }, PlayPreviousTrack, 0},
-		{"PlayRootTrack", func(d *Device) { d.PlayRootTrack(42) }, PlayRootTrack, 42},
-		{"PlayFolderTrack", func(d *Device) { d.PlayFolderTrack(2, 5) }, PlayFolderTrack, 0x0205},
-		{"Play3KFolderTrack", func(d *Device) { d.Play3KFolderTrack(10, 3000) }, PlayTrack3K, (10 << 12) | 3000},
-		{"PlayMP3FolderTrack", func(d *Device) { d.PlayMP3FolderTrack(7) }, PlayMp3Folder, 7},
-		{"PlayAdvertFolder", func(d *Device) { d.PlayAdvertFolder(3) }, PlayAdvert, 3},
-		{"StopAdvert", func(d *Device) { d.StopAdvert() }, StopAdvert, 0},
-		{"Stop", func(d *Device) { d.Stop() }, Stop, 0},
-		{"SetVolume", func(d *Device) { d.SetVolume(15) }, Volume, 15},
-		{"SetAmplificationGain", func(d *Device) { d.SetAmplificationGain(true, 10) }, AmplificationGain, 0x010A},
-		{"VolumeUp", func(d *Device) { d.VolumeUp() }, VolumeUp, 0},
-		{"VolumeDown", func(d *Device) { d.VolumeDown() }, VolumeDown, 0},
-		{"SetEQ", func(d *Device) { d.SetEQ(EqBass) }, Eq, EqBass},
-		{"LoopTrack", func(d *Device) { d.LoopTrack(9) }, PlaybackMode, 9},
-		{"Sleep", func(d *Device) { d.Sleep() }, SleepMode, 0},
-		{"Reset", func(d *Device) { d.Reset() }, Reset, 0},
-		{"Resume", func(d *Device) { d.Resume() }, ResumePlayback, 0},
-		{"Pause", func(d *Device) { d.Pause() }, Pause, 0},
-		{"StartRepeatPlayback", func(d *Device) { d.StartRepeatPlayback() }, RepeatPlay, 1},
-		{"StopRepeatPlayback", func(d *Device) { d.StopRepeatPlayback() }, RepeatPlay, 0},
-		{"RepeatFolder", func(d *Device) { d.RepeatFolder(4) }, RepeatFolder, 4},
-		{"RandomPlaybackAll", func(d *Device) { d.RandomPlaybackAll() }, PlayRandomAll, 0},
-		{"StartRepeatCurrentTrack", func(d *Device) { d.StartRepeatCurrentTrack() }, RepeatCurrent, 0},
-		{"StopRepeatCurrentTrack", func(d *Device) { d.StopRepeatCurrentTrack() }, RepeatCurrent, 1},
-		{"StartDAC", func(d *Device) { d.StartDAC() }, DAC, 0},
-		{"StopDAC", func(d *Device) { d.StopDAC() }, DAC, 1},
+		{"PlayNextTrack", func(d *Device) error { return d.PlayNextTrack() }, cmdPlayNext, 0},
+		{"PlayPreviousTrack", func(d *Device) error { return d.PlayPreviousTrack() }, cmdPlayPrevious, 0},
+		{"PlayRootTrack", func(d *Device) error { return d.PlayRootTrack(42) }, cmdPlayRootTrack, 42},
+		{"PlayFolderTrack", func(d *Device) error { return d.PlayFolderTrack(2, 5) }, cmdPlayFolderTrack, 0x0205},
+		{"Play3KFolderTrack", func(d *Device) error { return d.Play3KFolderTrack(10, 3000) }, cmdPlayTrack3K, (10 << 12) | 3000},
+		{"PlayMP3FolderTrack", func(d *Device) error { return d.PlayMP3FolderTrack(7) }, cmdPlayMP3Folder, 7},
+		{"PlayAdvertFolder", func(d *Device) error { return d.PlayAdvertFolder(3) }, cmdPlayAdvert, 3},
+		{"StopAdvert", func(d *Device) error { return d.StopAdvert() }, cmdStopAdvert, 0},
+		{"Stop", func(d *Device) error { return d.Stop() }, cmdStop, 0},
+		{"SetVolume", func(d *Device) error { return d.SetVolume(15) }, cmdVolume, 15},
+		{"SetAmplificationGain", func(d *Device) error { return d.SetAmplificationGain(true, 10) }, cmdAmplificationGain, 0x010A},
+		{"VolumeUp", func(d *Device) error { return d.VolumeUp() }, cmdVolumeUp, 0},
+		{"VolumeDown", func(d *Device) error { return d.VolumeDown() }, cmdVolumeDown, 0},
+		{"SetEQ", func(d *Device) error { return d.SetEQ(EQBass) }, cmdEQ, uint16(EQBass)},
+		{"LoopTrack", func(d *Device) error { return d.LoopTrack(9) }, cmdPlaybackMode, 9},
+		{"Sleep", func(d *Device) error { return d.Sleep() }, cmdSleepMode, 0},
+		{"Reset", func(d *Device) error { return d.Reset() }, cmdReset, 0},
+		{"Resume", func(d *Device) error { return d.Resume() }, cmdResumePlayback, 0},
+		{"Pause", func(d *Device) error { return d.Pause() }, cmdPause, 0},
+		{"StartRepeatPlayback", func(d *Device) error { return d.StartRepeatPlayback() }, cmdRepeatPlay, 1},
+		{"StopRepeatPlayback", func(d *Device) error { return d.StopRepeatPlayback() }, cmdRepeatPlay, 0},
+		{"RepeatFolder", func(d *Device) error { return d.RepeatFolder(4) }, cmdRepeatFolder, 4},
+		{"RandomPlaybackAll", func(d *Device) error { return d.RandomPlaybackAll() }, cmdPlayRandomAll, 0},
+		{"StartRepeatCurrentTrack", func(d *Device) error { return d.StartRepeatCurrentTrack() }, cmdRepeatCurrent, 0},
+		{"StopRepeatCurrentTrack", func(d *Device) error { return d.StopRepeatCurrentTrack() }, cmdRepeatCurrent, 1},
+		{"StartDAC", func(d *Device) error { return d.StartDAC() }, cmdDAC, 0},
+		{"StopDAC", func(d *Device) error { return d.StopDAC() }, cmdDAC, 1},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			port := &mockSerialPort{}
 			dev := newTestDevice(port)
-			tc.call(&dev)
+			if err := tc.call(&dev); err != nil {
+				t.Fatalf("%s() = %v, want nil", tc.name, err)
+			}
 
 			want := makeFrame(tc.cmd, tc.param)
 			got := port.txBuf.Bytes()
@@ -148,175 +146,185 @@ func TestInvalidArgumentsDoNotWrite(t *testing.T) {
 	port := &mockSerialPort{}
 	dev := newTestDevice(port)
 
-	dev.PlayFolderTrack(0, 1)
-	dev.PlayFolderTrack(100, 1)
-	dev.PlayFolderTrack(1, 0)
-	dev.RepeatFolder(0)
-	dev.RepeatFolder(100)
-	if dev.Play3KFolderTrack(0, 1) {
-		t.Error("expected Play3KFolderTrack(0, 1) to return false")
+	checks := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"PlayRootTrack 0", dev.PlayRootTrack(0), ErrInvalidTrack},
+		{"PlayRootTrack 3001", dev.PlayRootTrack(3001), ErrInvalidTrack},
+		{"PlayFolderTrack folder 0", dev.PlayFolderTrack(0, 1), ErrInvalidFolder},
+		{"PlayFolderTrack folder 100", dev.PlayFolderTrack(100, 1), ErrInvalidFolder},
+		{"PlayFolderTrack track 0", dev.PlayFolderTrack(1, 0), ErrInvalidTrack},
+		{"Play3KFolderTrack folder 0", dev.Play3KFolderTrack(0, 1), ErrInvalidFolder},
+		{"Play3KFolderTrack folder 16", dev.Play3KFolderTrack(16, 1), ErrInvalidFolder},
+		{"Play3KFolderTrack track 0", dev.Play3KFolderTrack(1, 0), ErrInvalidTrack},
+		{"Play3KFolderTrack track 3001", dev.Play3KFolderTrack(1, 3001), ErrInvalidTrack},
+		{"PlayMP3FolderTrack 0", dev.PlayMP3FolderTrack(0), ErrInvalidTrack},
+		{"PlayAdvertFolder 3001", dev.PlayAdvertFolder(3001), ErrInvalidTrack},
+		{"LoopTrack 0", dev.LoopTrack(0), ErrInvalidTrack},
+		{"RepeatFolder 0", dev.RepeatFolder(0), ErrInvalidFolder},
+		{"RepeatFolder 100", dev.RepeatFolder(100), ErrInvalidFolder},
+		{"SetVolume 31", dev.SetVolume(31), ErrInvalidVolume},
+		{"SetAmplificationGain 32", dev.SetAmplificationGain(true, 32), ErrInvalidGain},
+		{"SetEQ 6", dev.SetEQ(6), ErrInvalidEQ},
+		{"SelectPlaybackSource 0", dev.SelectPlaybackSource(0), ErrInvalidSource},
+		{"SelectPlaybackSource 3", dev.SelectPlaybackSource(3), ErrInvalidSource},
 	}
-	if dev.Play3KFolderTrack(16, 1) {
-		t.Error("expected Play3KFolderTrack(16, 1) to return false")
+
+	for _, tc := range checks {
+		if !errors.Is(tc.err, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, tc.err, tc.want)
+		}
 	}
-	if dev.Play3KFolderTrack(1, 0) {
-		t.Error("expected Play3KFolderTrack(1, 0) to return false")
+	if _, err := dev.GetFolderTrackCount(0); !errors.Is(err, ErrInvalidFolder) {
+		t.Errorf("GetFolderTrackCount(0): got %v, want %v", err, ErrInvalidFolder)
 	}
-	if dev.Play3KFolderTrack(1, 3001) {
-		t.Error("expected Play3KFolderTrack(1, 3001) to return false")
+	if _, err := dev.GetFolderTrackCount(100); !errors.Is(err, ErrInvalidFolder) {
+		t.Errorf("GetFolderTrackCount(100): got %v, want %v", err, ErrInvalidFolder)
 	}
-	if dev.SetAmplificationGain(true, 32) {
-		t.Error("expected SetAmplificationGain(true, 32) to return false")
-	}
-	dev.SetEQ(6)
 
 	if port.txBuf.Len() != 0 {
 		t.Errorf("expected no bytes written for invalid args, got %x", port.txBuf.Bytes())
 	}
-
-	dev.SetVolume(35)
-	want := makeFrame(Volume, 30)
-	if !bytes.Equal(port.txBuf.Bytes(), want) {
-		t.Errorf("SetVolume(35) tx = %x, want %x", port.txBuf.Bytes(), want)
-	}
 }
 
 func TestQueries(t *testing.T) {
-	port := &mockSerialPort{rxData: makeFrame(GetVolume, 20)}
+	port := &mockSerialPort{rxData: makeFrame(cmdGetVolume, 20)}
 	dev := newTestDevice(port)
-	vol, ok := dev.GetVolume()
-	if !ok || vol != 20 {
-		t.Fatalf("GetVolume() = (%d, %v), want (20, true)", vol, ok)
+	vol, err := dev.GetVolume()
+	if err != nil || vol != 20 {
+		t.Fatalf("GetVolume() = (%d, %v), want (20, nil)", vol, err)
 	}
 
-	port = &mockSerialPort{rxData: makeFrame(GetSdRootTrackCount, 123)}
+	port = &mockSerialPort{rxData: makeFrame(cmdGetSDRootTrackCount, 123)}
 	dev = newTestDevice(port)
-	tracks, ok := dev.GetSDTrackCount()
-	if !ok || tracks != 123 {
-		t.Fatalf("GetSDTrackCount() = (%d, %v), want (123, true)", tracks, ok)
+	tracks, err := dev.GetSDTrackCount()
+	if err != nil || tracks != 123 {
+		t.Fatalf("GetSDTrackCount() = (%d, %v), want (123, nil)", tracks, err)
 	}
 
-	port = &mockSerialPort{rxData: makeFrame(GetFolderTrackCount, 12)}
+	port = &mockSerialPort{rxData: makeFrame(cmdGetFolderTrackCount, 12)}
 	dev = newTestDevice(port)
-	ftracks, ok := dev.GetFolderTrackCount(1)
-	if !ok || ftracks != 12 {
-		t.Fatalf("GetFolderTrackCount(1) = (%d, %v), want (12, true)", ftracks, ok)
+	ftracks, err := dev.GetFolderTrackCount(1)
+	if err != nil || ftracks != 12 {
+		t.Fatalf("GetFolderTrackCount(1) = (%d, %v), want (12, nil)", ftracks, err)
 	}
 
-	port = &mockSerialPort{rxData: makeFrame(ErrorCondition, ErrorTrackNotFound)}
+	port = &mockSerialPort{rxData: makeFrame(cmdError, 0x06)}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetFolderTrackCount(99); ok {
-		t.Fatal("expected GetFolderTrackCount on error response to return false")
+	if _, err := dev.GetFolderTrackCount(99); !errors.Is(err, ErrTrackNotFound) {
+		t.Fatalf("GetFolderTrackCount(99) err = %v, want %v", err, ErrTrackNotFound)
 	}
 
-	port = &mockSerialPort{rxData: makeFrame(ErrorCondition, 0x01)}
+	port = &mockSerialPort{rxData: makeFrame(cmdError, 0x01)}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetVolume(); ok {
-		t.Fatal("expected GetVolume on error response to return false")
+	if _, err := dev.GetVolume(); !errors.Is(err, ErrModuleBusy) {
+		t.Fatalf("GetVolume() err = %v, want %v", err, ErrModuleBusy)
 	}
 
-	port = &mockSerialPort{rxData: makeFrame(SdTrackFinished, 5)}
+	port = &mockSerialPort{rxData: makeFrame(cmdSDTrackFinished, 5)}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetSDTrackCount(); ok {
-		t.Fatal("expected GetSDTrackCount on mismatched async frame to return false")
+	if _, err := dev.GetSDTrackCount(); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("GetSDTrackCount() on mismatched async frame err = %v, want %v", err, ErrTimeout)
 	}
 
-	rx := append(makeFrame(SdTrackFinished, 2), makeFrame(GetCurrentSdTrack, 2)...)
+	rx := append(makeFrame(cmdSDTrackFinished, 2), makeFrame(cmdGetCurrentSDTrack, 2)...)
 	port = &mockSerialPort{rxData: rx}
 	dev = newTestDevice(port)
-	if track, ok := dev.GetCurrentSDTrack(); !ok || track != 2 {
-		t.Fatalf("GetCurrentSDTrack() after async frame = (%d, %v), want (2, true)", track, ok)
+	if track, err := dev.GetCurrentSDTrack(); err != nil || track != 2 {
+		t.Fatalf("GetCurrentSDTrack() after async frame = (%d, %v), want (2, nil)", track, err)
 	}
 }
 
 func TestNonBlockingReadAndTimeouts(t *testing.T) {
 	port := &mockSerialPort{
-		rxData:     makeFrame(GetEq, EqRock),
+		rxData:     makeFrame(cmdGetEQ, uint16(EQRock)),
 		emptyReads: 3,
 	}
 	dev := newTestDevice(port)
-	eq, ok := dev.GetEQ()
-	if !ok || eq != EqRock {
-		t.Fatalf("GetEQ() with empty reads = (%d, %v), want (%d, true)", eq, ok, EqRock)
+	eq, err := dev.GetEQ()
+	if err != nil || eq != EQRock {
+		t.Fatalf("GetEQ() with empty reads = (%d, %v), want (%d, nil)", eq, err, EQRock)
 	}
 
 	port = &mockSerialPort{}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetEQ(); ok {
-		t.Fatal("expected GetEQ() to fail on empty read timeout")
+	if _, err := dev.GetEQ(); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("GetEQ() on empty read err = %v, want %v", err, ErrTimeout)
 	}
 
-	// Continuous non-StartByte noise must still honor readTimeout.
 	port = &mockSerialPort{infiniteByte: true, infiniteByteVal: 0xFF}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetEQ(); ok {
-		t.Fatal("expected GetEQ() to time out on continuous garbage bytes")
+	if _, err := dev.GetEQ(); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("GetEQ() on continuous noise err = %v, want %v", err, ErrTimeout)
 	}
 
-	// Continuous unsolicited async frames must still honor overall readTimeout.
-	port = &mockSerialPort{infiniteFrame: makeFrame(SdTrackFinished, 1)}
+	port = &mockSerialPort{infiniteFrame: makeFrame(cmdSDTrackFinished, 1)}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetEQ(); ok {
-		t.Fatal("expected GetEQ() to time out on continuous async frames")
+	if _, err := dev.GetEQ(); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("GetEQ() on continuous async frames err = %v, want %v", err, ErrTimeout)
 	}
 }
 
 func TestWaitStorageReady(t *testing.T) {
 	port := &mockSerialPort{
 		rxData:    []byte{0xFF, 0x00},
-		onWriteRx: makeFrame(QueryStorage, PlaybackSourceSD),
+		onWriteRx: makeFrame(cmdQueryStorage, uint16(StorageSD)),
 	}
 	dev := newTestDevice(port)
-	if !dev.WaitStorageReady(50 * time.Millisecond) {
-		t.Fatal("expected WaitStorageReady to return true when storage responds")
+	if err := dev.WaitStorageReady(50 * time.Millisecond); err != nil {
+		t.Fatalf("WaitStorageReady() = %v, want nil", err)
 	}
 
 	port = &mockSerialPort{}
 	dev = newTestDevice(port)
-	if dev.WaitStorageReady(15 * time.Millisecond) {
-		t.Fatal("expected WaitStorageReady to return false on timeout")
+	if err := dev.WaitStorageReady(15 * time.Millisecond); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("WaitStorageReady() = %v, want %v", err, ErrTimeout)
 	}
 }
 
 func TestReadAndWriteErrors(t *testing.T) {
-	port := &mockSerialPort{writeErr: errors.New("write failed")}
+	writeErr := errors.New("write failed")
+	port := &mockSerialPort{writeErr: writeErr}
 	dev := newTestDevice(port)
-	if _, ok := dev.GetVolume(); ok {
-		t.Fatal("expected GetVolume() to fail on write error")
+	if _, err := dev.GetVolume(); !errors.Is(err, writeErr) {
+		t.Fatalf("GetVolume() on write error = %v, want %v", err, writeErr)
 	}
 
-	port = &mockSerialPort{readErr: errors.New("read failed")}
+	readErr := errors.New("read failed")
+	port = &mockSerialPort{readErr: readErr}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetVolume(); ok {
-		t.Fatal("expected GetVolume() to fail on read error")
+	if _, err := dev.GetVolume(); !errors.Is(err, readErr) {
+		t.Fatalf("GetVolume() on read error = %v, want %v", err, readErr)
 	}
 }
 
 func TestFrameSyncAndInvalidFrames(t *testing.T) {
-	orig := makeFrame(GetSdRootTrackCount, 0x007E)
-	withGarbage := append([]byte{0x00, 0x12, StartByte, 0x00, StartByte, Version, 0x05}, orig...)
+	orig := makeFrame(cmdGetSDRootTrackCount, 0x007E)
+	withGarbage := append([]byte{0x00, 0x12, startByte, 0x00, startByte, versionByte, 0x05}, orig...)
 
 	port := &mockSerialPort{rxData: withGarbage}
 	dev := newTestDevice(port)
-	tracks, ok := dev.GetSDTrackCount()
-	if !ok || tracks != 0x007E {
-		t.Fatalf("GetSDTrackCount() with leading garbage = (0x%x, %v), want (0x7e, true)", tracks, ok)
+	tracks, err := dev.GetSDTrackCount()
+	if err != nil || tracks != 0x007E {
+		t.Fatalf("GetSDTrackCount() with leading garbage = (0x%x, %v), want (0x7e, nil)", tracks, err)
 	}
 
-	badCsum := makeFrame(GetVolume, 10)
-	badCsum[FrameChecksumLSBOffset] ^= 0xFF
+	badCsum := makeFrame(cmdGetVolume, 10)
+	badCsum[frameChecksumLSBOffset] ^= 0xFF
 	port = &mockSerialPort{rxData: badCsum}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetVolume(); ok {
-		t.Fatal("expected bad checksum frame to be rejected")
+	if _, err := dev.GetVolume(); !errors.Is(err, ErrChecksum) {
+		t.Fatalf("bad checksum err = %v, want %v", err, ErrChecksum)
 	}
 
-	badEnd := makeFrame(GetVolume, 10)
-	badEnd[FrameEndByteOffset] = 0x00
+	badEnd := makeFrame(cmdGetVolume, 10)
+	badEnd[frameEndOffset] = 0x00
 	port = &mockSerialPort{rxData: badEnd}
 	dev = newTestDevice(port)
-	if _, ok := dev.GetVolume(); ok {
-		t.Fatal("expected bad end byte frame to be rejected")
+	if _, err := dev.GetVolume(); !errors.Is(err, ErrInvalidFrame) {
+		t.Fatalf("bad end byte err = %v, want %v", err, ErrInvalidFrame)
 	}
 }
 
@@ -337,9 +345,9 @@ func TestFolderTrackCounts(t *testing.T) {
 	port := &mockSerialPort{
 		rxData: []byte{0xFF, 0x00},
 		onWriteQueue: [][]byte{
-			makeFrame(GetFolderTrackCount, 5),
-			makeFrame(ErrorCondition, ErrorTrackNotFound),
-			makeFrame(GetFolderTrackCount, 8),
+			makeFrame(cmdGetFolderTrackCount, 5),
+			makeFrame(cmdError, 0x06),
+			makeFrame(cmdGetFolderTrackCount, 8),
 		},
 	}
 	dev := newTestDevice(port)
@@ -354,34 +362,42 @@ func TestFolderTrackCounts(t *testing.T) {
 	}
 }
 
-func TestCheckTrackStatus(t *testing.T) {
+func TestQueryStatus(t *testing.T) {
 	tests := []struct {
-		name  string
-		frame []byte
-		want  uint
+		name    string
+		frame   []byte
+		want    Status
+		wantErr error
 	}{
-		{"SD playing", makeFrame(GetStatus, 0x0201), TrackPlaying},
-		{"SD paused", makeFrame(GetStatus, 0x0202), TrackPaused},
-		{"SD stopped", makeFrame(GetStatus, 0x0200), TrackStopped},
-		{"SD finished", makeFrame(SdTrackFinished, 1), SdTrackFinished},
-		{"USB finished", makeFrame(UsbTrackFinished, 1), UsbTrackFinished},
-		{"Track not found", makeFrame(ErrorCondition, ErrorTrackNotFound), ErrorTrackNotFound},
-		{"Media out", makeFrame(MediaOut, 0x02), MediaOut},
+		{"SD playing", makeFrame(cmdGetStatus, 0x0201), StatusPlaying, nil},
+		{"SD paused", makeFrame(cmdGetStatus, 0x0202), StatusPaused, nil},
+		{"SD stopped", makeFrame(cmdGetStatus, 0x0200), StatusStopped, nil},
+		{"sleeping", makeFrame(cmdGetStatus, 0x1000), StatusSleeping, nil},
+		{"SD finished", makeFrame(cmdSDTrackFinished, 1), StatusSDTrackFinished, nil},
+		{"USB finished", makeFrame(cmdUSBTrackFinished, 1), StatusUSBTrackFinished, nil},
+		{"media in", makeFrame(cmdMediaIn, 0x02), StatusMediaIn, nil},
+		{"media out", makeFrame(cmdMediaOut, 0x02), StatusMediaOut, nil},
+		{"track not found", makeFrame(cmdError, 0x06), 0, ErrTrackNotFound},
+		{"module busy", makeFrame(cmdError, 0x01), 0, ErrModuleBusy},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			port := &mockSerialPort{rxData: tc.frame}
 			dev := newTestDevice(port)
-			if got := dev.CheckTrackStatus(0, 0); got != tc.want {
-				t.Errorf("CheckTrackStatus() = 0x%x, want 0x%x", got, tc.want)
+			got, _, err := dev.QueryStatus()
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("QueryStatus() err = %v, want %v", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Errorf("QueryStatus() = 0x%x, want 0x%x", got, tc.want)
 			}
 		})
 	}
 }
 
 type allocFreePort struct {
-	rx          [FrameSize]byte
+	rx          [frameSize]byte
 	rxPos       int
 	autoRespond bool
 }
@@ -404,35 +420,37 @@ func (p *allocFreePort) Read(b []byte) (int, error) {
 
 func TestZeroAllocations(t *testing.T) {
 	port := &allocFreePort{autoRespond: true}
-	copy(port.rx[:], makeFrame(GetVolume, 15))
-	dev := New(port, DebugQuiet)
+	copy(port.rx[:], makeFrame(cmdGetVolume, 15))
+	dev := New(port)
 	dev.minDelayOnWrite = 0
 	dev.readTimeout = 20 * time.Millisecond
 
 	if allocs := testing.AllocsPerRun(100, func() {
-		dev.SetVolume(15)
+		if err := dev.SetVolume(15); err != nil {
+			t.Fatal(err)
+		}
 	}); allocs != 0 {
 		t.Errorf("SetVolume allocs = %v, want 0", allocs)
 	}
 
 	if allocs := testing.AllocsPerRun(100, func() {
-		if _, ok := dev.GetVolume(); !ok {
-			t.Fatal("GetVolume failed")
+		if _, err := dev.GetVolume(); err != nil {
+			t.Fatal(err)
 		}
 	}); allocs != 0 {
 		t.Errorf("GetVolume allocs = %v, want 0", allocs)
 	}
 
-	copy(port.rx[:], makeFrame(GetStatus, 0x0201))
+	copy(port.rx[:], makeFrame(cmdGetStatus, 0x0201))
 	if allocs := testing.AllocsPerRun(100, func() {
-		if _, _, ok := dev.QueryStatus(); !ok {
-			t.Fatal("QueryStatus failed")
+		if _, _, err := dev.QueryStatus(); err != nil {
+			t.Fatal(err)
 		}
 	}); allocs != 0 {
 		t.Errorf("QueryStatus allocs = %v, want 0", allocs)
 	}
 
-	copy(port.rx[:], makeFrame(GetFolderTrackCount, 4))
+	copy(port.rx[:], makeFrame(cmdGetFolderTrackCount, 4))
 	var counts [1]uint16
 	if allocs := testing.AllocsPerRun(100, func() {
 		if total := dev.FolderTrackCounts(counts[:]); total != 4 {

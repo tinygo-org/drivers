@@ -14,47 +14,68 @@ const (
 
 func main() {
 	mp3Serial := machine.UART1
-	err := mp3Serial.Configure(machine.UARTConfig{BaudRate: 9600, TX: mp3Tx, RX: mp3Rx})
+	err := mp3Serial.Configure(machine.UARTConfig{BaudRate: df.BaudRate, TX: mp3Tx, RX: mp3Rx})
 	if err != nil {
 		println("UART config failed:", err.Error())
 		panic(err)
 	}
 
-	time.Sleep(time.Millisecond * 500)
+	time.Sleep(500 * time.Millisecond)
 
-	player := df.New(mp3Serial, df.DebugQuiet)
+	player := df.New(mp3Serial)
 
-	player.Reset()
-	time.Sleep(1500 * time.Millisecond)
-	if !player.WaitStorageReady(2 * time.Second) {
-		panic("Storage not ready")
+	if err := player.Reset(); err != nil {
+		panic(err)
 	}
-	player.SelectPlaybackSource(df.PlaybackSourceSD)
-	player.SetVolume(3)
-	player.SetEQ(df.EqBass)
-	player.StopRepeatPlayback()
-
-	player.StartDAC()
-	player.SetAmplificationGain(true, 2)
-
-	player.PlayFolderTrack(1, 1)
+	time.Sleep(1500 * time.Millisecond)
+	if err := player.WaitStorageReady(2 * time.Second); err != nil {
+		panic(err)
+	}
+	if err := player.SelectPlaybackSource(df.SourceSD); err != nil {
+		panic(err)
+	}
+	if err := player.SetVolume(3); err != nil {
+		panic(err)
+	}
+	if err := player.SetEQ(df.EQBass); err != nil {
+		panic(err)
+	}
+	if err := player.StopRepeatPlayback(); err != nil {
+		panic(err)
+	}
+	if err := player.StartDAC(); err != nil {
+		panic(err)
+	}
+	if err := player.SetAmplificationGain(true, 2); err != nil {
+		panic(err)
+	}
+	if err := player.PlayFolderTrack(1, 1); err != nil {
+		panic(err)
+	}
 
 	for {
-		status := player.CheckTrackStatus(time.Second, time.Second*3)
+		status, _, err := player.QueryStatus()
+		if err != nil {
+			if err == df.ErrTrackNotFound {
+				panic(err)
+			}
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
 		switch status {
-		case df.SdTrackFinished:
+		case df.StatusSDTrackFinished:
 			goto EXIT
-		case df.ErrorTrackNotFound:
-			panic("Track not found")
-		case df.MediaOut:
+		case df.StatusMediaOut:
 			panic("Media out")
+		case df.StatusPlaying:
+			time.Sleep(time.Second)
 		default:
-			time.Sleep(time.Millisecond * 100)
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 
 EXIT:
-	player.Stop()
-	player.StopDAC()
-	player.Sleep()
+	_ = player.Stop()
+	_ = player.StopDAC()
+	_ = player.Sleep()
 }
