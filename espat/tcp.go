@@ -1,7 +1,6 @@
 package espat
 
 import (
-	"errors"
 	"strconv"
 	"strings"
 )
@@ -32,20 +31,22 @@ func quote(s string) string {
 
 // GetDNS returns the IP address for a domain name.
 func (d *Device) GetDNS(domain string) (string, error) {
+	ip, err := d.lookupDNS(domain)
+	return string(ip), err
+}
+
+func (d *Device) lookupDNS(domain string) ([]byte, error) {
 	d.Set(TCPDNSLookup, quote(domain))
 	resp, err := d.Response(1000)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if !strings.Contains(string(resp), ":") {
-		return "", errors.New("GetDNS error:" + string(resp))
+	// +CIPDOMAIN:"1.2.3.4"  (some firmware omits the quotes)
+	ip, ok := field(resp, "+CIPDOMAIN:")
+	if !ok {
+		return nil, withResp(errDNS, resp)
 	}
-	r := strings.Split(string(resp), ":")
-	if len(r) != 2 {
-		return "", errors.New("Invalid domain lookup result")
-	}
-	res := strings.Split(r[1], "\r\n")
-	return strings.Trim(res[0], `"`), nil
+	return ip, nil
 }
 
 // ConnectTCPSocket creates a new TCP socket connection for the ESP8266/ESP32.

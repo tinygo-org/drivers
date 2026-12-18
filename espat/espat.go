@@ -27,7 +27,6 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -126,11 +125,11 @@ func (d *Device) NetNotify(cb func(netlink.Event)) {
 }
 
 func (d *Device) GetHostByName(name string) (netip.Addr, error) {
-	ip, err := d.GetDNS(name)
+	ip, err := d.lookupDNS(name)
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	return netip.ParseAddr(ip)
+	return netip.ParseAddr(string(ip))
 }
 
 func (d *Device) GetHardwareAddr() (net.HardwareAddr, error) {
@@ -138,18 +137,29 @@ func (d *Device) GetHardwareAddr() (net.HardwareAddr, error) {
 }
 
 func (d *Device) Addr() (netip.Addr, error) {
-	resp, err := d.GetClientIP()
+	d.Query(SetStationIP)
+	resp, err := d.Response(1000)
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	prefix := "+CIPSTA:ip:"
-	for _, line := range strings.Split(resp, "\n") {
-		if ok := strings.HasPrefix(line, prefix); ok {
-			ip := line[len(prefix)+1 : len(line)-2]
-			return netip.ParseAddr(ip)
-		}
+	ip, ok := field(resp, "+CIPSTA:ip:")
+	if !ok {
+		return netip.Addr{}, errNoAddr
 	}
-	return netip.Addr{}, fmt.Errorf("Error getting IP address")
+	return netip.ParseAddr(string(ip))
+}
+
+// field returns the text after prefix up to the end of its line, without quotes.
+func field(resp []byte, prefix string) ([]byte, bool) {
+	i := bytes.Index(resp, []byte(prefix))
+	if i < 0 {
+		return nil, false
+	}
+	s := resp[i+len(prefix):]
+	if k := bytes.IndexAny(s, "\r\n"); k >= 0 {
+		s = s[:k]
+	}
+	return bytes.Trim(s, `"`), true
 }
 
 func (d *Device) Socket(domain int, stype int, protocol int) (int, error) {
