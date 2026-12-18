@@ -22,7 +22,6 @@ package espat // import "tinygo.org/x/drivers/espat"
 
 import (
 	"bytes"
-	"fmt"
 	"machine"
 	"net"
 	"net/netip"
@@ -39,6 +38,10 @@ type Config struct {
 	Uart *machine.UART
 	Tx   machine.Pin
 	Rx   machine.Pin
+
+	// Quiet turns off progress messages, for when the console shares the UART
+	// with the ESP8266/ESP32 as on a micro:bit.
+	Quiet bool
 }
 
 type socket struct {
@@ -66,6 +69,16 @@ func NewDevice(cfg *Config) *Device {
 	}
 }
 
+// say prints a progress message unless Config.Quiet is set.
+func (d *Device) say(msgs ...string) {
+	if d.cfg.Quiet {
+		return
+	}
+	for _, m := range msgs {
+		print(m)
+	}
+}
+
 func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 
 	if len(params.Ssid) == 0 {
@@ -76,7 +89,7 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 	d.uart.Configure(machine.UARTConfig{TX: d.cfg.Tx, RX: d.cfg.Rx})
 
 	// Connect to ESP8266/ESP32
-	fmt.Printf("Connecting to device...")
+	d.say("Connecting to device...")
 
 	for i := 0; i < 5; i++ {
 		if d.Connected() {
@@ -86,49 +99,50 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 	}
 
 	if !d.Connected() {
-		fmt.Printf("FAILED\r\n")
+		d.say("FAILED\r\n")
 		return netlink.ErrConnectFailed
 	}
 
-	fmt.Printf("CONNECTED\r\n")
+	d.say("CONNECTED\r\n")
 
 	// The echoed command can hold the passphrase, so keep it out of responses.
 	d.Echo(false)
 
 	// Connect to Wifi AP
-	fmt.Printf("Connecting to Wifi SSID '%s'...", params.Ssid)
+	d.say("Connecting to Wifi SSID '", params.Ssid, "'...")
 
 	err := d.SetWifiMode(WifiModeClient)
 	if err != nil {
-		fmt.Printf("FAILED\r\n")
+		d.say("FAILED\r\n")
 		return err
 	}
 
 	err = d.ConnectToAP(params.Ssid, params.Passphrase, 10 /* secs */)
 	if err != nil {
-		fmt.Printf("FAILED\r\n")
+		d.say("FAILED\r\n")
 		return err
 	}
 
-	fmt.Printf("CONNECTED\r\n")
+	d.say("CONNECTED\r\n")
 
 	ip, err := d.Addr()
 	if err != nil {
 		return err
 	}
-	fmt.Printf("DHCP-assigned IP: %s\r\n", ip)
-	fmt.Printf("\r\n")
+	if !d.cfg.Quiet {
+		d.say("DHCP-assigned IP: ", ip.String(), "\r\n\r\n")
+	}
 
 	return nil
 }
 
 func (d *Device) NetDisconnect() {
 	d.DisconnectFromAP()
-	fmt.Printf("\r\nDisconnected from Wifi\r\n\r\n")
+	d.say("\r\nDisconnected from Wifi\r\n\r\n")
 }
 
 func (d *Device) NetNotify(cb func(netlink.Event)) {
-	fmt.Printf("\r\n%s\r\n", netlink.ErrNotSupported)
+	d.say("\r\n", netlink.ErrNotSupported.Error(), "\r\n")
 }
 
 func (d *Device) GetHostByName(name string) (netip.Addr, error) {
