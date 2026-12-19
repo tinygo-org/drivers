@@ -9,7 +9,7 @@ const (
 	WifiModeAP     = 2
 	WifiModeDual   = 3
 
-	WifiAPSecurityOpen         = 1
+	WifiAPSecurityOpen         = 0
 	WifiAPSecurityWPA_PSK      = 2
 	WifiAPSecurityWPA2_PSK     = 3
 	WifiAPSecurityWPA_WPA2_PSK = 4
@@ -40,7 +40,7 @@ func (d *Device) GetConnectedAP() ([]byte, error) {
 // ConnectToAP connects the ESP8266/ESP32 to an access point.
 // ws is the number of seconds to wait for connection.
 func (d *Device) ConnectToAP(ssid, pwd string, ws int) error {
-	val := "\"" + ssid + "\",\"" + pwd + "\""
+	val := quote(ssid) + "," + quote(pwd)
 	d.Set(ConnectAP, val)
 
 	_, err := d.Response(ws * 1000)
@@ -64,7 +64,7 @@ func (d *Device) GetClientIP() (string, error) {
 // SetClientIP sets the ESP8266/ESP32 current client IP addess when connected to an Access Point.
 func (d *Device) SetClientIP(ipaddr string) error {
 	val := "\"" + ipaddr + "\""
-	d.Set(ConnectAP, val)
+	d.Set(SetStationIP, val)
 	_, err := d.Response(500)
 	return err
 }
@@ -84,7 +84,7 @@ func (d *Device) GetAPConfig() (string, error) {
 func (d *Device) SetAPConfig(ssid, pwd string, ch, security int) error {
 	chval := strconv.Itoa(ch)
 	ecnval := strconv.Itoa(security)
-	val := "\"" + ssid + "\",\"" + pwd + "\"," + chval + "," + ecnval
+	val := quote(ssid) + "," + quote(pwd) + "," + chval + "," + ecnval
 	d.Set(SoftAPConfigCurrent, val)
 	_, err := d.Response(1000)
 	return err
@@ -127,7 +127,7 @@ func (d *Device) GetAPConfigFlash() (string, error) {
 func (d *Device) SetAPConfigFlash(ssid, pwd string, ch, security int) error {
 	chval := strconv.Itoa(ch)
 	ecnval := strconv.Itoa(security)
-	val := "\"" + ssid + "\",\"" + pwd + "\"," + chval + "," + ecnval
+	val := quote(ssid) + "," + quote(pwd) + "," + chval + "," + ecnval
 	d.Set(SoftAPConfigFlash, val)
 	_, err := d.Response(1000)
 	return err

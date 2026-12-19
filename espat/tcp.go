@@ -1,7 +1,6 @@
 package espat
 
 import (
-	"errors"
 	"strconv"
 	"strings"
 )
@@ -14,22 +13,41 @@ const (
 	TCPTransferModeUnvarnished = 1
 )
 
+// quote returns s as a quoted AT string parameter. The AT command set needs
+// double quote, comma and backslash escaped with a backslash.
+func quote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"', ',', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 // GetDNS returns the IP address for a domain name.
 func (d *Device) GetDNS(domain string) (string, error) {
-	d.Set(TCPDNSLookup, "\""+domain+"\"")
+	d.Set(TCPDNSLookup, quote(domain))
 	resp, err := d.Response(1000)
 	if err != nil {
 		return "", err
 	}
-	if !strings.Contains(string(resp), ":") {
-		return "", errors.New("GetDNS error:" + string(resp))
+	// +CIPDOMAIN:"1.2.3.4"  (some firmware omits the quotes)
+	const prefix = "+CIPDOMAIN:"
+	s := string(resp)
+	i := strings.Index(s, prefix)
+	if i < 0 {
+		return "", withResp(errDNS, resp)
 	}
-	r := strings.Split(string(resp), ":")
-	if len(r) != 2 {
-		return "", errors.New("Invalid domain lookup result")
+	s = s[i+len(prefix):]
+	if k := strings.IndexAny(s, "\r\n"); k >= 0 {
+		s = s[:k]
 	}
-	res := strings.Split(r[1], "\r\n")
-	return strings.Trim(res[0], `"`), nil
+	return strings.Trim(s, `"`), nil
 }
 
 // ConnectTCPSocket creates a new TCP socket connection for the ESP8266/ESP32.
@@ -67,10 +85,13 @@ func (d *Device) ConnectUDPSocket(addr, sendport, listenport string) error {
 // Currently only supports single connection mode.
 func (d *Device) ConnectSSLSocket(addr, port string) error {
 	protocol := "SSL"
-	val := "\"" + protocol + "\",\"" + addr + "\"," + port + ",120"
-	d.Set(TCPConnect, val)
+	val := "\"" + protocol + "\"," + quote(addr) + "," + port + ",120"
+	err := d.Set(TCPConnect, val)
+	if err != nil {
+		return err
+	}
 	// this operation takes longer, so wait up to 6 seconds to complete.
-	_, err := d.Response(6000)
+	_, err = d.Response(6000)
 	if err != nil {
 		return err
 	}
@@ -123,18 +144,15 @@ func (d *Device) GetTCPTransferMode() ([]byte, error) {
 // StartSocketSend gets the ESP8266/ESP32 ready to receive TCP/UDP socket data.
 func (d *Device) StartSocketSend(size int) error {
 	val := strconv.Itoa(size)
-	d.Set(TCPSend, val)
-
-	// when ">" is received, it indicates
-	// ready to receive data
-	r, err := d.Response(2000)
+	err := d.Set(TCPSend, val)
 	if err != nil {
 		return err
 	}
-	if strings.Contains(string(r), ">") {
-		return nil
-	}
-	return errors.New("StartSocketSend error:" + string(r))
+
+	// when ">" is received, it indicates
+	// ready to receive data
+	_, err = d.readResponse(2000, false, true)
+	return err
 }
 
 // EndSocketSend tell the ESP8266/ESP32 the TCP/UDP socket data sending is complete,
