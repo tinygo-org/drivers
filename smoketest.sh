@@ -183,6 +183,8 @@ tinygo build -size short -o ./build/test.hex -target=pico ./examples/ens160/main
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/ltr390/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/si5351/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/w5500/main.go
+tinygo build -size short -o ./build/test.hex -target=arduino-mega2560 ./examples/w5100/
+tinygo build -size short -o ./build/test.hex -target=arduino-mega2560 ./examples/w5100/repl/
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/sd
 tinygo build -size short -o ./build/test.hex -target=arduino-nano33 ./examples/rc522-dump/main.go
 # network examples (espat)
