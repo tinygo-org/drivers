@@ -503,6 +503,7 @@ var log10table = [...]int64{
 	10000,
 	100000,
 	1000000,
+	10000000, // TAAC time unit 7 is 10 ms. See SD Physical Layer Spec 9.10 table 5-5 page 227.
 }
 
 // RateKilobits returns the transfer rate in kilobits per second.
