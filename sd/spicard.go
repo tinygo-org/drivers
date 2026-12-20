@@ -269,15 +269,11 @@ func (d *SPICard) ReadBlocks(dst []byte, startBlockIdx int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if d.kind != TypeSDHC {
-		startBlockIdx <<= 9 // Multiply by 512 for non high capacity SD cards.
-	}
-
 	d.csEnable(true)
 	defer d.csEnable(false)
 
 	if numblocks == 1 {
-		return d.read_block_single(dst, startBlockIdx)
+		return d.read_block_single(dst, d.blockAddr(startBlockIdx))
 
 	} else if numblocks > 1 {
 		// TODO: implement multi block transaction reading.
@@ -286,7 +282,7 @@ func (d *SPICard) ReadBlocks(dst []byte, startBlockIdx int64) (int, error) {
 		for i := 0; i < numblocks; i++ {
 			dataoff := i * blocksize
 			d.csEnable(true)
-			_, err := d.read_block_single(dst[dataoff:dataoff+blocksize], int64(i)+startBlockIdx)
+			_, err := d.read_block_single(dst[dataoff:dataoff+blocksize], d.blockAddr(startBlockIdx+int64(i)))
 			if err != nil {
 				return dataoff, err
 			}
@@ -311,20 +307,17 @@ func (d *SPICard) WriteBlocks(data []byte, startBlockIdx int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if d.kind != TypeSDHC {
-		startBlockIdx <<= 9 // Multiply by 512 for non high capacity SD cards.
-	}
 	d.csEnable(true)
 	defer d.csEnable(false)
 
 	writeTimeout := 2 * d.timeout
 	if numblocks == 1 {
-		return d.write_block_single(data, startBlockIdx)
+		return d.write_block_single(data, d.blockAddr(startBlockIdx))
 
 	} else if numblocks > 1 {
 		// Start multi block write.
 		blocksize := int(d.blk.size())
-		_, err = d.card_command(cmdWriteMultipleBlock, uint32(startBlockIdx))
+		_, err = d.card_command(cmdWriteMultipleBlock, d.blockAddr(startBlockIdx))
 		if err != nil {
 			return 0, err
 		}
@@ -358,8 +351,8 @@ func (d *SPICard) WriteBlocks(data []byte, startBlockIdx int64) (int, error) {
 	panic("unreachable numblocks<=0")
 }
 
-func (d *SPICard) read_block_single(dst []byte, startBlockIdx int64) (int, error) {
-	_, err := d.card_command(cmdReadSingleBlock, uint32(startBlockIdx))
+func (d *SPICard) read_block_single(dst []byte, addr uint32) (int, error) {
+	_, err := d.card_command(cmdReadSingleBlock, addr)
 	if err != nil {
 		return 0, err
 	}
@@ -370,8 +363,8 @@ func (d *SPICard) read_block_single(dst []byte, startBlockIdx int64) (int, error
 	return len(dst), nil
 }
 
-func (d *SPICard) write_block_single(data []byte, startBlockIdx int64) (_ int, err error) {
-	_, err = d.card_command(cmdWriteBlock, uint32(startBlockIdx))
+func (d *SPICard) write_block_single(data []byte, addr uint32) (_ int, err error) {
+	_, err = d.card_command(cmdWriteBlock, addr)
 	if err != nil {
 		return 0, err
 	}
@@ -396,6 +389,15 @@ func (d *SPICard) write_block_single(data []byte, startBlockIdx int64) (_ int, e
 		return 0, errWrite
 	}
 	return len(data), nil
+}
+
+// blockAddr returns the address argument of a data command. SDSC cards take byte addresses and
+// SDHC cards 512 byte block addresses. See SD Physical Layer Spec 9.10 table 4-24 note 2 page 104.
+func (d *SPICard) blockAddr(blockIdx int64) uint32 {
+	if d.kind != TypeSDHC {
+		blockIdx *= 512
+	}
+	return uint32(blockIdx)
 }
 
 func (d *SPICard) checkBounds(startBlockIdx int64, datalen int) (numblocks int, err error) {
