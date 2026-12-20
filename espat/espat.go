@@ -38,6 +38,8 @@ type Config struct {
 	Uart *machine.UART
 	Tx   machine.Pin
 	Rx   machine.Pin
+	// BaudRate of the AT firmware UART. Zero means 115200.
+	BaudRate uint32
 
 	// Quiet turns off progress messages, for when the console shares the UART
 	// with the ESP8266/ESP32 as on a micro:bit.
@@ -86,7 +88,11 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 	}
 
 	d.uart = d.cfg.Uart
-	d.uart.Configure(machine.UARTConfig{TX: d.cfg.Tx, RX: d.cfg.Rx})
+	baud := d.cfg.BaudRate
+	if baud == 0 {
+		baud = 115200
+	}
+	d.uart.Configure(machine.UARTConfig{BaudRate: baud, TX: d.cfg.Tx, RX: d.cfg.Rx})
 
 	// Connect to ESP8266/ESP32
 	d.say("Connecting to device...")
