@@ -1,0 +1,11 @@
+//go:build xiao_esp32s3
+
+package main
+
+import "machine"
+
+func init() {
+	// Replace neo in the code below to match the pin
+	// that you are using if different.
+	neo = machine.D0
+}
