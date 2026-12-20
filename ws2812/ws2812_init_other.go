@@ -1,4 +1,4 @@
-//go:build tinygo && !rp2040 && !rp2350
+//go:build tinygo && !rp2040 && !rp2350 && !machine.rmt
 
 package ws2812
 

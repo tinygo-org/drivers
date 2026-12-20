@@ -26,6 +26,7 @@ func New(pin machine.Pin) Device {
 
 // NewWS2812 returns a new WS2812(RGB) driver.
 // On RP2040/RP2350, it uses PIO for hardware-timed control.
+// On ESP32 chips with an RMT driver in TinyGo, it uses an RMT channel.
 // On other platforms, you must configure the pin as output before calling this.
 func NewWS2812(pin machine.Pin) Device {
 	return newWS2812Device(pin)
