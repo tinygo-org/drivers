@@ -49,7 +49,7 @@ func main() {
 	println("csd=")
 	println(csd.String())
 
-	bd, err := sd.NewBlockDevice(sdcard, csd.ReadBlockLen(), csd.NumberOfBlocks())
+	bd, err := sd.NewBlockDevice(sdcard, sdcard.BlockSize(), sdcard.NumberOfBlocks())
 	if err != nil {
 		panic("block device creation:" + err.Error())
 	}

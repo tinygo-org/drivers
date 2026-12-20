@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -60,7 +61,9 @@ func TestReadDataSendsOnes(t *testing.T) {
 // simCard emulates the SPI side of an SD card for [SPICard] tests.
 type simCard struct {
 	csd      []byte
+	sd1      bool // SD 1.x card, rejects CMD8.
 	sdhc     bool // Block addressed card.
+	r16      byte // R1 response to CMD16.
 	blocklen int
 	mem      map[int64]byte
 	cmds     []simCmd
@@ -158,6 +161,8 @@ func (c *simCard) handle(idx byte, arg uint32) {
 	switch {
 	case idx == 0 || idx == 59:
 		c.out = append(c.out, _R1_IDLE_STATE)
+	case idx == 8 && c.sd1:
+		c.out = append(c.out, _R1_IDLE_STATE|_R1_ILLEGAL_COMMAND)
 	case idx == 8:
 		c.out = append(c.out, _R1_IDLE_STATE, 0, 0, 1, 0xaa)
 	case idx == 55:
@@ -180,6 +185,11 @@ func (c *simCard) handle(idx byte, arg uint32) {
 		c.out = append(c.out, 0, tokSTART_BLOCK)
 		c.out = append(c.out, reg...)
 		c.out = append(c.out, 0, 0)
+	case idx == 16:
+		if c.r16 == 0 {
+			c.blocklen = int(arg)
+		}
+		c.out = append(c.out, c.r16)
 	case idx == 17:
 		c.out = append(c.out, 0, tokSTART_BLOCK)
 		a := c.addr(arg)
@@ -268,5 +278,42 @@ func TestBlockAddressing(t *testing.T) {
 		newSimCard(csdv2Bytes(0x01FFFF), true),
 	} {
 		checkBlocks(t, initSim(t, sim), sim)
+	}
+}
+
+func TestSDSC1024ByteReadBlockLen(t *testing.T) {
+	// 2 GB card as seen by a card reader, 3907584 sectors of 512 bytes.
+	sim := newSimCard(csdv1Bytes(10, 3815, 7), false)
+	card := initSim(t, sim)
+	if got := card.NumberOfBlocks(); got != 3907584 {
+		t.Errorf("NumberOfBlocks %d, want 3907584", got)
+	}
+	if got := card.BlockSize(); got != 512 {
+		t.Errorf("BlockSize %d, want 512", got)
+	}
+	checkBlocks(t, card, sim)
+}
+
+func TestSetBlockLen(t *testing.T) {
+	sd1 := newSimCard(csdv1Bytes(10, 3815, 7), false)
+	sd1.sd1 = true
+	for _, tc := range []struct {
+		sim  *simCard
+		want []uint32
+	}{
+		{newSimCard(csdv1Bytes(10, 3815, 7), false), []uint32{512}},
+		{sd1, []uint32{512}},
+		{newSimCard(csdv2Bytes(0x01FFFF), true), nil},
+	} {
+		initSim(t, tc.sim)
+		if got := tc.sim.args(16); !slices.Equal(got, tc.want) {
+			t.Errorf("SD1=%v SDHC=%v CMD16 args %v, want %v", tc.sim.sd1, tc.sim.sdhc, got, tc.want)
+		}
+	}
+
+	sim := newSimCard(csdv1Bytes(10, 3815, 7), false)
+	sim.r16 = _R1_PARAMETER_ERROR
+	if err := NewSPICard(sim, func(bool) {}).Init(); err == nil {
+		t.Error("Init succeeded after CMD16 error")
 	}
 }

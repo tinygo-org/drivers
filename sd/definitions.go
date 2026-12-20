@@ -270,6 +270,7 @@ func (c *CSD) DeviceCapacity() (size int64) {
 }
 
 // NumberOfBlocks returns amount of readable blocks in the device given by Capacity/ReadBlockLength.
+// See [SPICard.NumberOfBlocks] for the number of 512 byte blocks used for data transfer.
 func (c *CSD) NumberOfBlocks() (numBlocks int64) {
 	rblocks := c.ReadBlockLen()
 	if rblocks == 0 {
