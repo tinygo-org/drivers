@@ -58,7 +58,11 @@ type Device struct {
 	// command responses that come back from the ESP8266/ESP32
 	response []byte
 	// data received from a TCP/UDP connection forwarded by the ESP8266/ESP32
-	data   []byte
+	data []byte
+	// outgoing command bytes, flushed to the UART when full
+	wbuf   [32]byte
+	wn     int
+	werr   error
 	socket socket
 	mu     sync.Mutex
 }
@@ -221,10 +225,9 @@ func (d *Device) Bind(sockfd int, ip netip.AddrPort) error {
 }
 
 func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
-	var err error
-	var addr = ip.Addr().String()
-	var rport = strconv.Itoa(int(ip.Port()))
-	var lport = strconv.Itoa(int(d.socket.laddr.Port()))
+	if !ip.Addr().Is4() {
+		return netdev.ErrFamilyNotSupported
+	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -232,23 +235,53 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	// discard any data left over from a previous connection
 	d.data = d.data[:0]
 
+	timeout := 3000
 	switch d.socket.protocol {
 	case netdev.IPPROTO_TCP:
-		err = d.ConnectTCPSocket(addr, rport)
+		d.startConnect("TCP", "", ip.Addr())
+		d.putByte(',')
+		d.putInt(int(ip.Port()))
+		d.put(",120")
 	case netdev.IPPROTO_UDP:
-		err = d.ConnectUDPSocket(addr, rport, lport)
+		d.startConnect("UDP", "", ip.Addr())
+		d.putByte(',')
+		d.putInt(int(ip.Port()))
+		d.putByte(',')
+		d.putInt(int(d.socket.laddr.Port()))
+		d.put(",0")
 	case netdev.IPPROTO_TLS:
-		if host == "" {
-			host = addr
-		}
-		err = d.ConnectSSLSocket(host, rport)
+		d.startConnect("SSL", host, ip.Addr())
+		d.putByte(',')
+		d.putInt(int(ip.Port()))
+		d.put(",120")
+		timeout = 6000
 	}
-
-	if err != nil {
+	if err := d.end(); err != nil {
 		return err
 	}
+	_, err := d.Response(timeout)
+	return err
+}
 
-	return nil
+// startConnect writes AT+CIPSTART="proto","host" with ip as the host if host is empty.
+func (d *Device) startConnect(proto, host string, ip netip.Addr) {
+	d.begin(TCPConnect)
+	d.putByte('"')
+	d.put(proto)
+	d.put(`",`)
+	if host != "" {
+		d.putQuoted(host)
+		return
+	}
+	d.putByte('"')
+	a := ip.As4()
+	for i, b := range a {
+		if i > 0 {
+			d.putByte('.')
+		}
+		d.putInt(int(b))
+	}
+	d.putByte('"')
 }
 
 func (d *Device) Listen(sockfd int, backlog int) error {
@@ -279,11 +312,12 @@ func (d *Device) sendChunk(sockfd int, buf []byte, deadline time.Time) (int, err
 	if err != nil {
 		return -1, err
 	}
-	_, err = d.Response(1000)
+	// wait for "SEND OK" (or "SEND FAIL")
+	_, err = d.Response(5000)
 	if err != nil {
 		return -1, err
 	}
-	return n, err
+	return n, nil
 }
 
 func (d *Device) Send(sockfd int, buf []byte, flags int, deadline time.Time) (int, error) {
@@ -383,21 +417,95 @@ const pause = 300
 
 // Execute sends an AT command to the ESP8266/ESP32.
 func (d *Device) Execute(cmd string) error {
-	_, err := d.Write([]byte("AT" + cmd + "\r\n"))
-	return err
+	d.put("AT")
+	d.put(cmd)
+	return d.end()
 }
 
 // Query sends an AT command to the ESP8266/ESP32 that returns the
 // current value for some configuration parameter.
 func (d *Device) Query(cmd string) (string, error) {
-	_, err := d.Write([]byte("AT" + cmd + "?\r\n"))
-	return "", err
+	d.put("AT")
+	d.put(cmd)
+	d.putByte('?')
+	return "", d.end()
 }
 
 // Set sends an AT command with params to the ESP8266/ESP32 for a
 // configuration value to be set.
 func (d *Device) Set(cmd, params string) error {
-	_, err := d.Write([]byte("AT" + cmd + "=" + params + "\r\n"))
+	d.begin(cmd)
+	d.put(params)
+	return d.end()
+}
+
+// setInt sends AT<cmd>=<v>.
+func (d *Device) setInt(cmd string, v int) error {
+	d.begin(cmd)
+	d.putInt(v)
+	return d.end()
+}
+
+// begin starts an AT<cmd>= command. Finish it with end.
+func (d *Device) begin(cmd string) {
+	d.put("AT")
+	d.put(cmd)
+	d.putByte('=')
+}
+
+func (d *Device) put(s string) {
+	for len(s) > 0 {
+		if d.wn == len(d.wbuf) {
+			d.flush()
+		}
+		n := copy(d.wbuf[d.wn:], s)
+		d.wn += n
+		s = s[n:]
+	}
+}
+
+func (d *Device) putByte(c byte) {
+	if d.wn == len(d.wbuf) {
+		d.flush()
+	}
+	d.wbuf[d.wn] = c
+	d.wn++
+}
+
+func (d *Device) putInt(v int) {
+	var tmp [20]byte
+	for _, c := range strconv.AppendInt(tmp[:0], int64(v), 10) {
+		d.putByte(c)
+	}
+}
+
+// putQuoted writes s as a quoted AT string parameter. The AT command set
+// needs double quote, comma and backslash escaped with a backslash.
+func (d *Device) putQuoted(s string) {
+	d.putByte('"')
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"', ',', '\\':
+			d.putByte('\\')
+		}
+		d.putByte(s[i])
+	}
+	d.putByte('"')
+}
+
+func (d *Device) flush() {
+	if d.wn > 0 && d.werr == nil {
+		_, d.werr = d.uart.Write(d.wbuf[:d.wn])
+	}
+	d.wn = 0
+}
+
+// end writes the line ending, flushes the command and returns the first write error.
+func (d *Device) end() error {
+	d.put("\r\n")
+	d.flush()
+	err := d.werr
+	d.werr = nil
 	return err
 }
 

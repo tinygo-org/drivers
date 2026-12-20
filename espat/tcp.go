@@ -1,8 +1,7 @@
 package espat
 
 import (
-	"strconv"
-	"strings"
+	"net/netip"
 )
 
 const (
@@ -13,22 +12,6 @@ const (
 	TCPTransferModeUnvarnished = 1
 )
 
-// quote returns s as a quoted AT string parameter. The AT command set needs
-// double quote, comma and backslash escaped with a backslash.
-func quote(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '"', ',', '\\':
-			b.WriteByte('\\')
-		}
-		b.WriteByte(s[i])
-	}
-	b.WriteByte('"')
-	return b.String()
-}
-
 // GetDNS returns the IP address for a domain name.
 func (d *Device) GetDNS(domain string) (string, error) {
 	ip, err := d.lookupDNS(domain)
@@ -36,7 +19,11 @@ func (d *Device) GetDNS(domain string) (string, error) {
 }
 
 func (d *Device) lookupDNS(domain string) ([]byte, error) {
-	d.Set(TCPDNSLookup, quote(domain))
+	d.begin(TCPDNSLookup)
+	d.putQuoted(domain)
+	if err := d.end(); err != nil {
+		return nil, err
+	}
 	resp, err := d.Response(1000)
 	if err != nil {
 		return nil, err
@@ -52,46 +39,41 @@ func (d *Device) lookupDNS(domain string) ([]byte, error) {
 // ConnectTCPSocket creates a new TCP socket connection for the ESP8266/ESP32.
 // Currently only supports single connection mode.
 func (d *Device) ConnectTCPSocket(addr, port string) error {
-	protocol := "TCP"
-	val := "\"" + protocol + "\",\"" + addr + "\"," + port + ",120"
-	err := d.Set(TCPConnect, val)
-	if err != nil {
-		return err
-	}
-	_, e := d.Response(3000)
-	if e != nil {
-		return e
-	}
-	return nil
+	d.startConnect("TCP", addr, netip.Addr{})
+	d.putByte(',')
+	d.put(port)
+	d.put(",120")
+	return d.finishConnect(3000)
 }
 
 // ConnectUDPSocket creates a new UDP connection for the ESP8266/ESP32.
 func (d *Device) ConnectUDPSocket(addr, sendport, listenport string) error {
-	protocol := "UDP"
-	val := "\"" + protocol + "\",\"" + addr + "\"," + sendport + "," + listenport + ",0"
-	err := d.Set(TCPConnect, val)
-	if err != nil {
-		return err
-	}
-	_, e := d.Response(3000)
-	if e != nil {
-		return e
-	}
-	return nil
+	d.startConnect("UDP", addr, netip.Addr{})
+	d.putByte(',')
+	d.put(sendport)
+	d.putByte(',')
+	d.put(listenport)
+	d.put(",0")
+	return d.finishConnect(3000)
 }
 
 // ConnectSSLSocket creates a new SSL socket connection for the ESP8266/ESP32.
 // Currently only supports single connection mode.
 func (d *Device) ConnectSSLSocket(addr, port string) error {
-	protocol := "SSL"
-	val := "\"" + protocol + "\"," + quote(addr) + "," + port + ",120"
-	d.Set(TCPConnect, val)
+	d.startConnect("SSL", addr, netip.Addr{})
+	d.putByte(',')
+	d.put(port)
+	d.put(",120")
 	// this operation takes longer, so wait up to 6 seconds to complete.
-	_, err := d.Response(6000)
-	if err != nil {
+	return d.finishConnect(6000)
+}
+
+func (d *Device) finishConnect(timeout int) error {
+	if err := d.end(); err != nil {
 		return err
 	}
-	return nil
+	_, err := d.Response(timeout)
+	return err
 }
 
 // DisconnectSocket disconnects the ESP8266/ESP32 from the current TCP/UDP connection.
@@ -110,8 +92,7 @@ func (d *Device) DisconnectSocket() error {
 // SetMux sets the ESP8266/ESP32 current client TCP/UDP configuration for concurrent connections
 // either single TCPMuxSingle or multiple TCPMuxMultiple (up to 4).
 func (d *Device) SetMux(mode int) error {
-	val := strconv.Itoa(mode)
-	d.Set(TCPMultiple, val)
+	d.setInt(TCPMultiple, mode)
 	_, err := d.Response(pause)
 	return err
 }
@@ -125,8 +106,7 @@ func (d *Device) GetMux() ([]byte, error) {
 // SetTCPTransferMode sets the ESP8266/ESP32 current client TCP/UDP transfer mode.
 // Either TCPTransferModeNormal or TCPTransferModeUnvarnished.
 func (d *Device) SetTCPTransferMode(mode int) error {
-	val := strconv.Itoa(mode)
-	d.Set(TransmissionMode, val)
+	d.setInt(TransmissionMode, mode)
 	_, err := d.Response(pause)
 	return err
 }
@@ -139,8 +119,7 @@ func (d *Device) GetTCPTransferMode() ([]byte, error) {
 
 // StartSocketSend gets the ESP8266/ESP32 ready to receive TCP/UDP socket data.
 func (d *Device) StartSocketSend(size int) error {
-	val := strconv.Itoa(size)
-	err := d.Set(TCPSend, val)
+	err := d.setInt(TCPSend, size)
 	if err != nil {
 		return err
 	}
@@ -154,7 +133,12 @@ func (d *Device) StartSocketSend(size int) error {
 // EndSocketSend tell the ESP8266/ESP32 the TCP/UDP socket data sending is complete,
 // and to return to command mode. This is only used in "unvarnished" raw mode.
 func (d *Device) EndSocketSend() error {
-	d.Write([]byte("+++"))
+	d.put("+++")
+	d.flush()
+	if err := d.werr; err != nil {
+		d.werr = nil
+		return err
+	}
 
 	_, err := d.Response(pause)
 	return err
