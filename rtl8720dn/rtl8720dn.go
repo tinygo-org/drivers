@@ -65,6 +65,19 @@ type rtl8720dn struct {
 	captureRPCErr bool
 	rpcErr        error
 
+	// track makes transport errors stop the pending call and land in rpcErr
+	// without the strict reply checks of captureRPCErr. The BLE API uses it.
+	track   bool
+	powered bool
+	// replyTimeout is how long a tracked call waits for data, defaultReplyTimeout when zero.
+	replyTimeout time.Duration
+
+	// hdr holds the message header of the frame being received.
+	hdr [messageHeaderLen]byte
+	// srv serves device-initiated calls and is allocated on first use.
+	srv *callbackServer
+	ble BLE
+
 	debug bool
 
 	params *netlink.ConnectParams
@@ -217,7 +230,8 @@ func (r *rtl8720dn) setupUART() {
 		RX: r.cfg.Rx, BaudRate: r.cfg.Baudrate})
 }
 
-func (r *rtl8720dn) start() error {
+// powerOn resets the module and configures the UART.
+func (r *rtl8720dn) powerOn() error {
 	en := r.cfg.En
 	if en == 0 {
 		return fmt.Errorf("Must set Config.En")
@@ -228,6 +242,15 @@ func (r *rtl8720dn) start() error {
 	en.High()
 	time.Sleep(1000 * time.Millisecond)
 	r.setupUART()
+	r.powered = true
+	r.resetLinks()
+	return nil
+}
+
+func (r *rtl8720dn) start() error {
+	if err := r.powerOn(); err != nil {
+		return err
+	}
 	return r.initWifi()
 }
 
