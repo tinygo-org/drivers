@@ -93,65 +93,69 @@ func (r *rtl8720dn) dumpRead(b []byte) {
 	}
 }
 
+// readCapturing reads one RPC response, recording the first failure in r.rpcErr.
+func (r *rtl8720dn) readCapturing() {
+	if r.rpcErr != nil {
+		return
+	}
+	reader := blockingUARTReader{uart: r.uart}
+	for {
+		n, err := io.ReadFull(reader, readBuf[:])
+		r.dumpRead(readBuf[:n])
+		if err != nil {
+			r.rpcErr = err
+			return
+		}
+		length := binary.LittleEndian.Uint16(readBuf[:2])
+		if length < 8 || int(length) > len(payload) {
+			r.rpcErr = fmt.Errorf("invalid RPC frame length %d", length)
+			return
+		}
+		n, err = io.ReadFull(reader, payload[:length])
+		r.dumpRead(payload[:n])
+		if err != nil {
+			r.rpcErr = err
+			return
+		}
+		if computeCRC16(payload[:length]) != binary.LittleEndian.Uint16(readBuf[2:]) {
+			r.rpcErr = fmt.Errorf("invalid RPC response CRC")
+			return
+		}
+		if payload[3] != xVersion {
+			r.rpcErr = fmt.Errorf("invalid RPC response header")
+			return
+		}
+		switch payload[0] {
+		case 0x02:
+		case 0x01, 0x03:
+			continue
+		case 0x00:
+			r.rpcErr = fmt.Errorf("unsupported incoming RPC invocation")
+			return
+		default:
+			r.rpcErr = fmt.Errorf("invalid RPC message type %d", payload[0])
+			return
+		}
+		if length != 12 {
+			r.rpcErr = fmt.Errorf("invalid RPC response length %d", length)
+			return
+		}
+		if payload[1] != startWriteMessageBuf[1] ||
+			payload[2] != startWriteMessageBuf[2] ||
+			binary.LittleEndian.Uint32(payload[4:8]) != uint32(r.seq) {
+			r.rpcErr = fmt.Errorf("invalid RPC response header")
+		}
+		return
+	}
+}
+
 func (r *rtl8720dn) read() {
 	if r.captureRPCErr {
-		defer func() {
-			if r.rpcErr != nil {
-				clear(payload[:12])
-			}
-		}()
+		r.readCapturing()
 		if r.rpcErr != nil {
-			return
+			clear(payload[:12])
 		}
-		reader := blockingUARTReader{uart: r.uart}
-		for {
-			n, err := io.ReadFull(reader, readBuf[:])
-			r.dumpRead(readBuf[:n])
-			if err != nil {
-				r.rpcErr = err
-				return
-			}
-			length := binary.LittleEndian.Uint16(readBuf[:2])
-			if length < 8 || int(length) > len(payload) {
-				r.rpcErr = fmt.Errorf("invalid RPC frame length %d", length)
-				return
-			}
-			n, err = io.ReadFull(reader, payload[:length])
-			r.dumpRead(payload[:n])
-			if err != nil {
-				r.rpcErr = err
-				return
-			}
-			if computeCRC16(payload[:length]) != binary.LittleEndian.Uint16(readBuf[2:]) {
-				r.rpcErr = fmt.Errorf("invalid RPC response CRC")
-				return
-			}
-			if payload[3] != xVersion {
-				r.rpcErr = fmt.Errorf("invalid RPC response header")
-				return
-			}
-			switch payload[0] {
-			case 0x02:
-			case 0x01, 0x03:
-				continue
-			case 0x00:
-				r.rpcErr = fmt.Errorf("unsupported incoming RPC invocation")
-				return
-			default:
-				r.rpcErr = fmt.Errorf("invalid RPC message type %d", payload[0])
-				return
-			}
-			if length != 12 {
-				r.rpcErr = fmt.Errorf("invalid RPC response length %d", length)
-				return
-			}
-			if payload[1] != startWriteMessageBuf[1] ||
-				payload[2] != startWriteMessageBuf[2] ||
-				binary.LittleEndian.Uint32(payload[4:8]) != uint32(r.seq) {
-				r.rpcErr = fmt.Errorf("invalid RPC response header")
-			}
-			return
-		}
+		return
 	}
 	for {
 		n, _ := io.ReadFull(r.uart, readBuf[:4])
