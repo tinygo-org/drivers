@@ -22,6 +22,7 @@ package espat // import "tinygo.org/x/drivers/espat"
 
 import (
 	"bytes"
+	"io"
 	"machine"
 	"net"
 	"net/netip"
@@ -48,6 +49,7 @@ type Config struct {
 
 type socket struct {
 	inUse    bool
+	closed   bool
 	protocol int
 	laddr    netip.AddrPort
 }
@@ -59,6 +61,8 @@ type Device struct {
 	response []byte
 	// data received from a TCP/UDP connection forwarded by the ESP8266/ESP32
 	data []byte
+	// bytes kept in response after a socket read returned early
+	pending int
 	// outgoing command bytes, flushed to the UART when full
 	wbuf   [32]byte
 	wn     int
@@ -234,6 +238,8 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 
 	// discard any data left over from a previous connection
 	d.data = d.data[:0]
+	d.pending = 0
+	d.socket.closed = false
 
 	timeout := 3000
 	switch d.socket.protocol {
@@ -366,6 +372,9 @@ func (d *Device) Recv(sockfd int, buf []byte, flags int, deadline time.Time) (in
 		if err != nil {
 			return -1, err
 		}
+		if n == 0 && d.socket.closed {
+			return 0, io.EOF
+		}
 		if n == 0 {
 			d.mu.Unlock()
 			time.Sleep(100 * time.Millisecond)
@@ -383,6 +392,9 @@ func (d *Device) Close(sockfd int) error {
 
 	d.socket.inUse = false
 	d.data = d.data[:0]
+	if d.socket.closed {
+		return nil
+	}
 	return d.DisconnectSocket()
 }
 
@@ -578,10 +590,13 @@ func (d *Device) Response(timeout int) ([]byte, error) {
 func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, error) {
 	start := time.Now()
 	limit := time.Duration(timeout) * time.Millisecond
-	end := 0
+	end := d.pending
+	d.pending = 0
+	recheck := end > 0
 
 	for {
-		if size := d.uart.Buffered(); size > 0 {
+		if size := d.uart.Buffered(); size > 0 || recheck {
+			recheck = false
 			if end+size > len(d.response) {
 				if end+size > maxResponse {
 					return nil, errOverflow
@@ -590,8 +605,10 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 				copy(nb, d.response[:end])
 				d.response = nb
 			}
-			n, _ := d.uart.Read(d.response[end : end+size])
-			end += n
+			if size > 0 {
+				n, _ := d.uart.Read(d.response[end : end+size])
+				end += n
+			}
 
 			// pull out any "+IPD" socket data
 			var got, partial bool
@@ -600,11 +617,17 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 			if err != nil {
 				return nil, err
 			}
+			if !partial && d.parseClosed(end) {
+				end -= len("CLOSED\r\n")
+				got = true
+			}
 
 			// a +IPD frame is still arriving; its payload may contain
 			// anything, so don't look for a result yet.
 			if !partial {
 				if got && stopOnData {
+					// keep the rest, it can hold the start of a CLOSED line
+					d.pending = end
 					return nil, nil
 				}
 
@@ -623,6 +646,9 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 		}
 
 		if time.Since(start) >= limit {
+			if stopOnData {
+				d.pending = end
+			}
 			return nil, withResp(errTimeout, d.response[:end])
 		}
 
@@ -663,6 +689,26 @@ func (d *Device) parseIPD(end int) (newEnd int, got, partial bool, err error) {
 		copy(buf[s:], buf[c+1+v:end])
 		end -= c + 1 + v - s
 		got = true
+	}
+}
+
+// parseClosed removes a "CLOSED" line, sent when the remote end closes the
+// connection, from d.response[:end] and marks the socket closed.
+func (d *Device) parseClosed(end int) bool {
+	const msg = "CLOSED\r\n"
+	buf := d.response[:end]
+	for i := 0; ; {
+		k := bytes.Index(buf[i:], []byte(msg))
+		if k < 0 {
+			return false
+		}
+		k += i
+		if k == 0 || buf[k-1] == '\n' {
+			copy(buf[k:], buf[k+len(msg):])
+			d.socket.closed = true
+			return true
+		}
+		i = k + 1
 	}
 }
 
