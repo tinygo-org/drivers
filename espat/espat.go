@@ -168,7 +168,16 @@ func (d *Device) GetHostByName(name string) (netip.Addr, error) {
 }
 
 func (d *Device) GetHardwareAddr() (net.HardwareAddr, error) {
-	return net.HardwareAddr{}, netlink.ErrNotSupported
+	d.Query(SetStationMACAddress)
+	resp, err := d.Response(1000)
+	if err != nil {
+		return nil, err
+	}
+	mac, ok := field(resp, "+CIPSTAMAC:")
+	if !ok {
+		return nil, errNoMAC
+	}
+	return net.ParseMAC(string(mac))
 }
 
 func (d *Device) Addr() (netip.Addr, error) {
