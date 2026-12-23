@@ -2,42 +2,39 @@
 
 Thank you for your interest in improving the TinyGo drivers.
 
-We would like your help to make this project better, so we appreciate any contributions. See if one of the following descriptions matches your situation:
+Please read these pages first. They apply to this repo too.
 
-### New to TinyGo
+- [Contributing guide](https://tinygo.org/docs/guides/contributing/)
+- [AI tool policy](https://tinygo.org/docs/guides/contributing/ai-tool-use/), if you use such tools
 
-We'd love to get your feedback on getting started with TinyGo. Run into any difficulty, confusion, or anything else? You are not alone. We want to know about your experience, so we can help the next people. Please open a Github issue with your questions, or you can also get in touch directly with us on our Slack channel at [https://gophers.slack.com/messages/CDJD3SUP6](https://gophers.slack.com/messages/CDJD3SUP6).
+The rest of this page covers what is different for the drivers.
 
-### Driver design
-Before porting or writing a driver from scratch please read **[Driver Design for TinyGo](https://tinygo.org/docs/guides/driver-design)**.
+## Add or change a driver
 
-### One of the TinyGo drivers is not working as you expect
+Please open a GitHub issue before you start on a new driver. Someone else may already be working on it.
 
-Please open a Github issue with your problem, and we will be happy to assist.
+Before you port or write a driver, read [Driver Design for TinyGo](https://tinygo.org/docs/guides/driver-design).
 
-### Some specific hardware you want to use does not appear to be in the TinyGo drivers
+A new driver also needs these.
 
-We probably have not implemented it yet. Your contribution adding the hardware support to TinyGo would be greatly appreciated.
+- An example in `examples/<device>`
+- A line in `smoketest.sh` that builds the example
+- Unit tests where possible. The `tester` package has fake I2C devices.
 
-Please first open a Github issue. We want to help, and also make sure that there is no duplications of efforts. Sometimes what you need is already being worked on by someone else.
+## Branches
 
-## How to use our Github repository
-
-The `release` branch of this repo will always have the latest released version of the TinyGo drivers. All of the active development work for the next release will take place in the `dev` branch. The TinyGo drivers will use semantic versioning and will create a tag/release for each release.
-
-Here is how to contribute back some code or documentation:
-
-- Fork repo
-- Create a feature branch off of the `dev` branch
-- Make some useful change
-- Make sure the tests still pass
-- Submit a pull request against the `dev` branch.
-- Be kind
+Start your branch from `dev` and open the pull request against `dev`. The `release` branch has the latest released version.
 
 ## How to run tests
 
-To run the tests:
+You need TinyGo installed. This checks the format, runs the unit tests, and builds all examples.
 
 ```
 make test
+```
+
+To test only the driver you changed, use Go directly.
+
+```
+go test ./<device>
 ```
