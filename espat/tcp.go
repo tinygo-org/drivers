@@ -2,6 +2,8 @@ package espat
 
 import (
 	"net/netip"
+
+	"tinygo.org/x/drivers/netdev"
 )
 
 const (
@@ -39,6 +41,7 @@ func (d *Device) lookupDNS(domain string) ([]byte, error) {
 // ConnectTCPSocket creates a new TCP socket connection for the ESP8266/ESP32.
 // Currently only supports single connection mode.
 func (d *Device) ConnectTCPSocket(addr, port string) error {
+	d.socket.protocol = netdev.IPPROTO_TCP
 	d.startConnect("TCP", addr, netip.Addr{})
 	d.putByte(',')
 	d.put(port)
@@ -48,6 +51,7 @@ func (d *Device) ConnectTCPSocket(addr, port string) error {
 
 // ConnectUDPSocket creates a new UDP connection for the ESP8266/ESP32.
 func (d *Device) ConnectUDPSocket(addr, sendport, listenport string) error {
+	d.socket.protocol = netdev.IPPROTO_UDP
 	d.startConnect("UDP", addr, netip.Addr{})
 	d.putByte(',')
 	d.put(sendport)
@@ -60,6 +64,7 @@ func (d *Device) ConnectUDPSocket(addr, sendport, listenport string) error {
 // ConnectSSLSocket creates a new SSL socket connection for the ESP8266/ESP32.
 // Currently only supports single connection mode.
 func (d *Device) ConnectSSLSocket(addr, port string) error {
+	d.socket.protocol = netdev.IPPROTO_TLS
 	d.startConnect("SSL", addr, netip.Addr{})
 	d.putByte(',')
 	d.put(port)
@@ -69,6 +74,8 @@ func (d *Device) ConnectSSLSocket(addr, port string) error {
 }
 
 func (d *Device) finishConnect(timeout int) error {
+	d.data = d.data[:0]
+	d.dgramLens = d.dgramLens[:0]
 	if err := d.end(); err != nil {
 		return err
 	}

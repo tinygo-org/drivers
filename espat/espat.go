@@ -61,6 +61,8 @@ type Device struct {
 	response []byte
 	// data received from a TCP/UDP connection forwarded by the ESP8266/ESP32
 	data []byte
+	// queued UDP datagram lengths in data
+	dgramLens []int
 	// bytes kept in response after a socket read returned early
 	pending int
 	// outgoing command bytes, flushed to the UART when full
@@ -73,9 +75,10 @@ type Device struct {
 
 func NewDevice(cfg *Config) *Device {
 	return &Device{
-		cfg:      cfg,
-		response: make([]byte, 1500),
-		data:     make([]byte, 0, 1500),
+		cfg:       cfg,
+		response:  make([]byte, 1500),
+		data:      make([]byte, 0, 1500),
+		dgramLens: make([]int, 0, 16),
 	}
 }
 
@@ -247,6 +250,7 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 
 	// discard any data left over from a previous connection
 	d.data = d.data[:0]
+	d.dgramLens = d.dgramLens[:0]
 	d.pending = 0
 	d.socket.closed = false
 
@@ -401,6 +405,7 @@ func (d *Device) Close(sockfd int) error {
 
 	d.socket.inUse = false
 	d.data = d.data[:0]
+	d.dgramLens = d.dgramLens[:0]
 	if d.socket.closed {
 		return nil
 	}
@@ -561,7 +566,34 @@ func (d *Device) Reset() {
 }
 
 // ReadSocket returns the data that has already been read in from the responses.
+// For UDP sockets, each call returns at most one datagram and discards any
+// unread remainder of that datagram.
 func (d *Device) ReadSocket(b []byte) (n int, err error) {
+	if d.socket.protocol == netdev.IPPROTO_UDP {
+		if len(d.dgramLens) == 0 {
+			d.readResponse(300, true, false)
+		}
+		if len(d.dgramLens) == 0 {
+			return 0, nil
+		}
+		pktLen := d.dgramLens[0]
+		copy(d.dgramLens, d.dgramLens[1:])
+		d.dgramLens = d.dgramLens[:len(d.dgramLens)-1]
+
+		count := pktLen
+		if len(b) < count {
+			count = len(b)
+		}
+		copy(b, d.data[:count])
+		if pktLen >= len(d.data) {
+			d.data = d.data[:0]
+		} else {
+			copy(d.data, d.data[pktLen:])
+			d.data = d.data[:len(d.data)-pktLen]
+		}
+		return count, nil
+	}
+
 	// make sure no data in buffer
 	if len(d.data) == 0 {
 		d.readResponse(300, true, false)
@@ -693,6 +725,9 @@ func (d *Device) parseIPD(end int) (newEnd int, got, partial bool, err error) {
 
 		// load up the socket data
 		d.data = append(d.data, buf[c+1:c+1+v]...)
+		if d.socket.protocol == netdev.IPPROTO_UDP {
+			d.dgramLens = append(d.dgramLens, v)
+		}
 
 		// remove the frame from the response
 		copy(buf[s:], buf[c+1+v:end])
@@ -723,5 +758,5 @@ func (d *Device) parseClosed(end int) bool {
 
 // IsSocketDataAvailable returns of there is socket data available
 func (d *Device) IsSocketDataAvailable() bool {
-	return len(d.data) > 0 || d.uart.Buffered() > 0
+	return len(d.data) > 0 || len(d.dgramLens) > 0 || d.uart.Buffered() > 0
 }
