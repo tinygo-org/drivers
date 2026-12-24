@@ -24,6 +24,10 @@ var (
 	errNoblocks             = errors.New("sd:no readable blocks")
 )
 
+// blockLen is the block size used for all cards. Data blocks are at most 512 bytes long.
+// See SD Physical Layer Spec 9.10 sections 4.3.2 and 4.3.3 page 52.
+const blockLen = 512
+
 // digitalPinout sets the logic level of an output pin; true for high, false for low.
 type digitalPinout = func(b bool)
 
@@ -103,8 +107,12 @@ func (d *SPICard) Init() error {
 // NumberOfBlocks returns the number of readable and writable blocks on the card,
 // as calculated from the CSD read during [SPICard.Init].
 func (d *SPICard) NumberOfBlocks() int64 {
-	return d.csd.NumberOfBlocks()
+	return d.csd.DeviceCapacity() / blockLen
 }
+
+// BlockSize returns the size in bytes of the blocks used by
+// [SPICard.ReadBlocks] and [SPICard.WriteBlocks].
+func (d *SPICard) BlockSize() int { return blockLen }
 
 // CID returns a copy of the Card Identification Register value last read.
 func (d *SPICard) CID() CID { return d.cid }
@@ -220,7 +228,7 @@ func (d *SPICard) initRs() error {
 	}
 
 	if d.kind != TypeSD2 {
-		return nil // Done if not SD2.
+		return d.setBlockLen()
 	}
 
 	// Discover if card is high capacity.
@@ -240,6 +248,21 @@ func (d *SPICard) initRs() error {
 	d.receive()
 	d.receive()
 	d.receive()
+	return d.setBlockLen()
+}
+
+// setBlockLen sets 512 byte blocks on SDSC cards. This is already the power on default.
+// See SD Physical Layer Spec 9.10 table 4-24 page 103.
+func (d *SPICard) setBlockLen() error {
+	if d.kind == TypeSDHC {
+		return nil
+	}
+	stat, err := d.card_command(cmdSetBlocklen, blockLen)
+	if err != nil {
+		return err
+	} else if stat != 0 {
+		return response1Err{context: "CMD16", status: response1(stat)}
+	}
 	return nil
 }
 
@@ -253,31 +276,23 @@ func (d *SPICard) updateCSDCID() (err error) {
 	if err != nil {
 		return err
 	}
-	blklen := d.csd.ReadBlockLen()
-	d.blk, err = makeBlockIndexer(int(blklen))
-	if err != nil {
-		return err
-	}
-	return nil
+	d.blk, err = makeBlockIndexer(blockLen)
+	return err
 }
 
 // ReadBlocks reads card data into dst beginning at the block index startBlockIdx.
-// len(dst) must be a multiple of the card's block size (see [CSD.ReadBlockLen]).
+// len(dst) must be a multiple of [SPICard.BlockSize].
 // It returns the number of bytes read into dst and any error encountered.
 func (d *SPICard) ReadBlocks(dst []byte, startBlockIdx int64) (int, error) {
 	numblocks, err := d.checkBounds(startBlockIdx, len(dst))
 	if err != nil {
 		return 0, err
 	}
-	if d.kind != TypeSDHC {
-		startBlockIdx <<= 9 // Multiply by 512 for non high capacity SD cards.
-	}
-
 	d.csEnable(true)
 	defer d.csEnable(false)
 
 	if numblocks == 1 {
-		return d.read_block_single(dst, startBlockIdx)
+		return d.read_block_single(dst, d.blockAddr(startBlockIdx))
 
 	} else if numblocks > 1 {
 		// TODO: implement multi block transaction reading.
@@ -286,7 +301,7 @@ func (d *SPICard) ReadBlocks(dst []byte, startBlockIdx int64) (int, error) {
 		for i := 0; i < numblocks; i++ {
 			dataoff := i * blocksize
 			d.csEnable(true)
-			_, err := d.read_block_single(dst[dataoff:dataoff+blocksize], int64(i)+startBlockIdx)
+			_, err := d.read_block_single(dst[dataoff:dataoff+blocksize], d.blockAddr(startBlockIdx+int64(i)))
 			if err != nil {
 				return dataoff, err
 			}
@@ -304,27 +319,24 @@ func (d *SPICard) EraseBlocks(startBlock, numberOfBlocks int64) error {
 }
 
 // WriteBlocks writes data to the card beginning at the block index startBlockIdx.
-// len(data) must be a multiple of the card's block size (see [CSD.WriteBlockLen]).
+// len(data) must be a multiple of [SPICard.BlockSize].
 // It returns the number of bytes written and any error encountered.
 func (d *SPICard) WriteBlocks(data []byte, startBlockIdx int64) (int, error) {
 	numblocks, err := d.checkBounds(startBlockIdx, len(data))
 	if err != nil {
 		return 0, err
 	}
-	if d.kind != TypeSDHC {
-		startBlockIdx <<= 9 // Multiply by 512 for non high capacity SD cards.
-	}
 	d.csEnable(true)
 	defer d.csEnable(false)
 
 	writeTimeout := 2 * d.timeout
 	if numblocks == 1 {
-		return d.write_block_single(data, startBlockIdx)
+		return d.write_block_single(data, d.blockAddr(startBlockIdx))
 
 	} else if numblocks > 1 {
 		// Start multi block write.
 		blocksize := int(d.blk.size())
-		_, err = d.card_command(cmdWriteMultipleBlock, uint32(startBlockIdx))
+		_, err = d.card_command(cmdWriteMultipleBlock, d.blockAddr(startBlockIdx))
 		if err != nil {
 			return 0, err
 		}
@@ -358,8 +370,8 @@ func (d *SPICard) WriteBlocks(data []byte, startBlockIdx int64) (int, error) {
 	panic("unreachable numblocks<=0")
 }
 
-func (d *SPICard) read_block_single(dst []byte, startBlockIdx int64) (int, error) {
-	_, err := d.card_command(cmdReadSingleBlock, uint32(startBlockIdx))
+func (d *SPICard) read_block_single(dst []byte, addr uint32) (int, error) {
+	_, err := d.card_command(cmdReadSingleBlock, addr)
 	if err != nil {
 		return 0, err
 	}
@@ -370,8 +382,8 @@ func (d *SPICard) read_block_single(dst []byte, startBlockIdx int64) (int, error
 	return len(dst), nil
 }
 
-func (d *SPICard) write_block_single(data []byte, startBlockIdx int64) (_ int, err error) {
-	_, err = d.card_command(cmdWriteBlock, uint32(startBlockIdx))
+func (d *SPICard) write_block_single(data []byte, addr uint32) (_ int, err error) {
+	_, err = d.card_command(cmdWriteBlock, addr)
 	if err != nil {
 		return 0, err
 	}
@@ -396,6 +408,15 @@ func (d *SPICard) write_block_single(data []byte, startBlockIdx int64) (_ int, e
 		return 0, errWrite
 	}
 	return len(data), nil
+}
+
+// blockAddr returns the address argument of a data command. SDSC cards take byte addresses and
+// SDHC cards 512 byte block addresses. See SD Physical Layer Spec 9.10 table 4-24 note 2 page 104.
+func (d *SPICard) blockAddr(blockIdx int64) uint32 {
+	if d.kind != TypeSDHC {
+		blockIdx *= blockLen
+	}
+	return uint32(blockIdx)
 }
 
 func (d *SPICard) checkBounds(startBlockIdx int64, datalen int) (numblocks int, err error) {

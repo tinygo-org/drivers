@@ -30,8 +30,8 @@ type Card interface {
 }
 
 // NewBlockDevice creates a new [BlockDevice] from a Card. blockSize must be a
-// power of 2. For an initialized [SPICard], blockSize is typically the CSD's
-// [CSD.ReadBlockLen] and numBlocks is [SPICard.NumberOfBlocks].
+// power of 2. For an initialized [SPICard], blockSize is [SPICard.BlockSize]
+// and numBlocks is [SPICard.NumberOfBlocks].
 func NewBlockDevice(card Card, blockSize int, numBlocks int64) (*BlockDevice, error) {
 	if card == nil || blockSize <= 0 || numBlocks <= 0 {
 		return nil, errors.New("invalid argument(s)")
