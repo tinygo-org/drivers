@@ -21,13 +21,12 @@
 package espat // import "tinygo.org/x/drivers/espat"
 
 import (
-	"errors"
-	"fmt"
+	"bytes"
+	"io"
 	"machine"
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -40,10 +39,17 @@ type Config struct {
 	Uart *machine.UART
 	Tx   machine.Pin
 	Rx   machine.Pin
+	// BaudRate of the AT firmware UART. Zero means 115200.
+	BaudRate uint32
+
+	// Quiet turns off progress messages, for when the console shares the UART
+	// with the ESP8266/ESP32 as on a micro:bit.
+	Quiet bool
 }
 
 type socket struct {
 	inUse    bool
+	closed   bool
 	protocol int
 	laddr    netip.AddrPort
 }
@@ -54,16 +60,35 @@ type Device struct {
 	// command responses that come back from the ESP8266/ESP32
 	response []byte
 	// data received from a TCP/UDP connection forwarded by the ESP8266/ESP32
-	data   []byte
+	data []byte
+	// queued UDP datagram lengths in data
+	dgramLens []int
+	// bytes kept in response after a socket read returned early
+	pending int
+	// outgoing command bytes, flushed to the UART when full
+	wbuf   [32]byte
+	wn     int
+	werr   error
 	socket socket
 	mu     sync.Mutex
 }
 
 func NewDevice(cfg *Config) *Device {
 	return &Device{
-		cfg:      cfg,
-		response: make([]byte, 1500),
-		data:     make([]byte, 0, 1500),
+		cfg:       cfg,
+		response:  make([]byte, 1500),
+		data:      make([]byte, 0, 1500),
+		dgramLens: make([]int, 0, 16),
+	}
+}
+
+// say prints a progress message unless Config.Quiet is set.
+func (d *Device) say(msgs ...string) {
+	if d.cfg.Quiet {
+		return
+	}
+	for _, m := range msgs {
+		print(m)
 	}
 }
 
@@ -74,10 +99,14 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 	}
 
 	d.uart = d.cfg.Uart
-	d.uart.Configure(machine.UARTConfig{TX: d.cfg.Tx, RX: d.cfg.Rx})
+	baud := d.cfg.BaudRate
+	if baud == 0 {
+		baud = 115200
+	}
+	d.uart.Configure(machine.UARTConfig{BaudRate: baud, TX: d.cfg.Tx, RX: d.cfg.Rx})
 
 	// Connect to ESP8266/ESP32
-	fmt.Printf("Connecting to device...")
+	d.say("Connecting to device...")
 
 	for i := 0; i < 5; i++ {
 		if d.Connected() {
@@ -87,69 +116,97 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 	}
 
 	if !d.Connected() {
-		fmt.Printf("FAILED\r\n")
+		d.say("FAILED\r\n")
 		return netlink.ErrConnectFailed
 	}
 
-	fmt.Printf("CONNECTED\r\n")
+	d.say("CONNECTED\r\n")
+
+	// The echoed command can hold the passphrase, so keep it out of responses.
+	d.Echo(false)
 
 	// Connect to Wifi AP
-	fmt.Printf("Connecting to Wifi SSID '%s'...", params.Ssid)
+	d.say("Connecting to Wifi SSID '", params.Ssid, "'...")
 
-	d.SetWifiMode(WifiModeClient)
-
-	err := d.ConnectToAP(params.Ssid, params.Passphrase, 10 /* secs */)
+	err := d.SetWifiMode(WifiModeClient)
 	if err != nil {
-		fmt.Printf("FAILED\r\n")
+		d.say("FAILED\r\n")
 		return err
 	}
 
-	fmt.Printf("CONNECTED\r\n")
+	err = d.ConnectToAP(params.Ssid, params.Passphrase, 10 /* secs */)
+	if err != nil {
+		d.say("FAILED\r\n")
+		return err
+	}
+
+	d.say("CONNECTED\r\n")
 
 	ip, err := d.Addr()
 	if err != nil {
 		return err
 	}
-	fmt.Printf("DHCP-assigned IP: %s\r\n", ip)
-	fmt.Printf("\r\n")
+	if !d.cfg.Quiet {
+		d.say("DHCP-assigned IP: ", ip.String(), "\r\n\r\n")
+	}
 
 	return nil
 }
 
 func (d *Device) NetDisconnect() {
 	d.DisconnectFromAP()
-	fmt.Printf("\r\nDisconnected from Wifi\r\n\r\n")
+	d.say("\r\nDisconnected from Wifi\r\n\r\n")
 }
 
 func (d *Device) NetNotify(cb func(netlink.Event)) {
-	fmt.Printf("\r\n%s\r\n", netlink.ErrNotSupported)
+	d.say("\r\n", netlink.ErrNotSupported.Error(), "\r\n")
 }
 
 func (d *Device) GetHostByName(name string) (netip.Addr, error) {
-	ip, err := d.GetDNS(name)
+	ip, err := d.lookupDNS(name)
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	return netip.ParseAddr(ip)
+	return netip.ParseAddr(string(ip))
 }
 
 func (d *Device) GetHardwareAddr() (net.HardwareAddr, error) {
-	return net.HardwareAddr{}, netlink.ErrNotSupported
+	d.Query(SetStationMACAddress)
+	resp, err := d.Response(1000)
+	if err != nil {
+		return nil, err
+	}
+	mac, ok := field(resp, "+CIPSTAMAC:")
+	if !ok {
+		return nil, errNoMAC
+	}
+	return net.ParseMAC(string(mac))
 }
 
 func (d *Device) Addr() (netip.Addr, error) {
-	resp, err := d.GetClientIP()
+	d.Query(SetStationIP)
+	resp, err := d.Response(1000)
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	prefix := "+CIPSTA:ip:"
-	for _, line := range strings.Split(resp, "\n") {
-		if ok := strings.HasPrefix(line, prefix); ok {
-			ip := line[len(prefix)+1 : len(line)-2]
-			return netip.ParseAddr(ip)
-		}
+	ip, ok := field(resp, "+CIPSTA:ip:")
+	if !ok {
+		return netip.Addr{}, errNoAddr
 	}
-	return netip.Addr{}, fmt.Errorf("Error getting IP address")
+	return netip.ParseAddr(string(ip))
+}
+
+// field returns the text after prefix up to the end of its line, without quotes.
+func field(resp []byte, prefix string) ([]byte, bool) {
+	i := bytes.Index(resp, []byte(prefix))
+	if i < 0 {
+		return nil, false
+	}
+	s := resp[i+len(prefix):]
+	if k := bytes.IndexAny(s, "\r\n"); k >= 0 {
+		s = s[:k]
+	}
+	return bytes.Trim(s, `"`), true
 }
 
 func (d *Device) Socket(domain int, stype int, protocol int) (int, error) {
@@ -184,29 +241,66 @@ func (d *Device) Bind(sockfd int, ip netip.AddrPort) error {
 }
 
 func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
-	var err error
-	var addr = ip.Addr().String()
-	var rport = strconv.Itoa(int(ip.Port()))
-	var lport = strconv.Itoa(int(d.socket.laddr.Port()))
+	if !ip.Addr().Is4() {
+		return netdev.ErrFamilyNotSupported
+	}
 
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	// discard any data left over from a previous connection
+	d.data = d.data[:0]
+	d.dgramLens = d.dgramLens[:0]
+	d.pending = 0
+	d.socket.closed = false
+
+	timeout := 3000
 	switch d.socket.protocol {
 	case netdev.IPPROTO_TCP:
-		err = d.ConnectTCPSocket(addr, rport)
+		d.startConnect("TCP", "", ip.Addr())
+		d.putByte(',')
+		d.putInt(int(ip.Port()))
+		d.put(",120")
 	case netdev.IPPROTO_UDP:
-		err = d.ConnectUDPSocket(addr, rport, lport)
+		d.startConnect("UDP", "", ip.Addr())
+		d.putByte(',')
+		d.putInt(int(ip.Port()))
+		d.putByte(',')
+		d.putInt(int(d.socket.laddr.Port()))
+		d.put(",0")
 	case netdev.IPPROTO_TLS:
-		err = d.ConnectSSLSocket(host, rport)
+		d.startConnect("SSL", host, ip.Addr())
+		d.putByte(',')
+		d.putInt(int(ip.Port()))
+		d.put(",120")
+		timeout = 6000
 	}
+	if err := d.end(); err != nil {
+		return err
+	}
+	_, err := d.Response(timeout)
+	return err
+}
 
-	if err != nil {
-		if host == "" {
-			return fmt.Errorf("Connect to %s timed out", ip)
-		} else {
-			return fmt.Errorf("Connect to %s:%d timed out", host, ip.Port())
+// startConnect writes AT+CIPSTART="proto","host" with ip as the host if host is empty.
+func (d *Device) startConnect(proto, host string, ip netip.Addr) {
+	d.begin(TCPConnect)
+	d.putByte('"')
+	d.put(proto)
+	d.put(`",`)
+	if host != "" {
+		d.putQuoted(host)
+		return
+	}
+	d.putByte('"')
+	a := ip.As4()
+	for i, b := range a {
+		if i > 0 {
+			d.putByte('.')
 		}
+		d.putInt(int(b))
 	}
-
-	return nil
+	d.putByte('"')
 }
 
 func (d *Device) Listen(sockfd int, backlog int) error {
@@ -237,11 +331,12 @@ func (d *Device) sendChunk(sockfd int, buf []byte, deadline time.Time) (int, err
 	if err != nil {
 		return -1, err
 	}
-	_, err = d.Response(1000)
+	// wait for "SEND OK" (or "SEND FAIL")
+	_, err = d.Response(5000)
 	if err != nil {
 		return -1, err
 	}
-	return n, err
+	return n, nil
 }
 
 func (d *Device) Send(sockfd int, buf []byte, flags int, deadline time.Time) (int, error) {
@@ -290,6 +385,9 @@ func (d *Device) Recv(sockfd int, buf []byte, flags int, deadline time.Time) (in
 		if err != nil {
 			return -1, err
 		}
+		if n == 0 && d.socket.closed {
+			return 0, io.EOF
+		}
 		if n == 0 {
 			d.mu.Unlock()
 			time.Sleep(100 * time.Millisecond)
@@ -306,6 +404,11 @@ func (d *Device) Close(sockfd int) error {
 	defer d.mu.Unlock()
 
 	d.socket.inUse = false
+	d.data = d.data[:0]
+	d.dgramLens = d.dgramLens[:0]
+	if d.socket.closed {
+		return nil
+	}
 	return d.DisconnectSocket()
 }
 
@@ -339,27 +442,101 @@ func (d *Device) Read(b []byte) (n int, err error) {
 const pause = 300
 
 // Execute sends an AT command to the ESP8266/ESP32.
-func (d Device) Execute(cmd string) error {
-	_, err := d.Write([]byte("AT" + cmd + "\r\n"))
-	return err
+func (d *Device) Execute(cmd string) error {
+	d.put("AT")
+	d.put(cmd)
+	return d.end()
 }
 
 // Query sends an AT command to the ESP8266/ESP32 that returns the
 // current value for some configuration parameter.
-func (d Device) Query(cmd string) (string, error) {
-	_, err := d.Write([]byte("AT" + cmd + "?\r\n"))
-	return "", err
+func (d *Device) Query(cmd string) (string, error) {
+	d.put("AT")
+	d.put(cmd)
+	d.putByte('?')
+	return "", d.end()
 }
 
 // Set sends an AT command with params to the ESP8266/ESP32 for a
 // configuration value to be set.
-func (d Device) Set(cmd, params string) error {
-	_, err := d.Write([]byte("AT" + cmd + "=" + params + "\r\n"))
+func (d *Device) Set(cmd, params string) error {
+	d.begin(cmd)
+	d.put(params)
+	return d.end()
+}
+
+// setInt sends AT<cmd>=<v>.
+func (d *Device) setInt(cmd string, v int) error {
+	d.begin(cmd)
+	d.putInt(v)
+	return d.end()
+}
+
+// begin starts an AT<cmd>= command. Finish it with end.
+func (d *Device) begin(cmd string) {
+	d.put("AT")
+	d.put(cmd)
+	d.putByte('=')
+}
+
+func (d *Device) put(s string) {
+	for len(s) > 0 {
+		if d.wn == len(d.wbuf) {
+			d.flush()
+		}
+		n := copy(d.wbuf[d.wn:], s)
+		d.wn += n
+		s = s[n:]
+	}
+}
+
+func (d *Device) putByte(c byte) {
+	if d.wn == len(d.wbuf) {
+		d.flush()
+	}
+	d.wbuf[d.wn] = c
+	d.wn++
+}
+
+func (d *Device) putInt(v int) {
+	var tmp [20]byte
+	for _, c := range strconv.AppendInt(tmp[:0], int64(v), 10) {
+		d.putByte(c)
+	}
+}
+
+// putQuoted writes s as a quoted AT string parameter. The AT command set
+// needs double quote, comma and backslash escaped with a backslash.
+func (d *Device) putQuoted(s string) {
+	d.putByte('"')
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"', ',', '\\':
+			d.putByte('\\')
+		}
+		d.putByte(s[i])
+	}
+	d.putByte('"')
+}
+
+func (d *Device) flush() {
+	if d.wn > 0 && d.werr == nil {
+		_, d.werr = d.uart.Write(d.wbuf[:d.wn])
+	}
+	d.wn = 0
+}
+
+// end writes the line ending, flushes the command and returns the first write error.
+func (d *Device) end() error {
+	d.put("\r\n")
+	d.flush()
+	err := d.werr
+	d.werr = nil
 	return err
 }
 
 // Version returns the ESP8266/ESP32 firmware version info.
-func (d Device) Version() []byte {
+func (d *Device) Version() []byte {
 	d.Execute(Version)
 	r, err := d.Response(2000)
 	if err != nil {
@@ -370,7 +547,7 @@ func (d Device) Version() []byte {
 }
 
 // Echo sets the ESP8266/ESP32 echo setting.
-func (d Device) Echo(set bool) {
+func (d *Device) Echo(set bool) {
 	if set {
 		d.Execute(EchoConfigOn)
 	} else {
@@ -383,15 +560,44 @@ func (d Device) Echo(set bool) {
 // Reset restarts the ESP8266/ESP32 firmware. Due to how the baud rate changes,
 // this messes up communication with the ESP8266/ESP32 module. So make sure you know
 // what you are doing when you call this.
-func (d Device) Reset() {
+func (d *Device) Reset() {
 	d.Execute(Restart)
 	d.Response(100)
 }
 
 // ReadSocket returns the data that has already been read in from the responses.
+// For UDP sockets, each call returns at most one datagram and discards any
+// unread remainder of that datagram.
 func (d *Device) ReadSocket(b []byte) (n int, err error) {
+	if d.socket.protocol == netdev.IPPROTO_UDP {
+		if len(d.dgramLens) == 0 {
+			d.readResponse(300, true, false)
+		}
+		if len(d.dgramLens) == 0 {
+			return 0, nil
+		}
+		pktLen := d.dgramLens[0]
+		copy(d.dgramLens, d.dgramLens[1:])
+		d.dgramLens = d.dgramLens[:len(d.dgramLens)-1]
+
+		count := pktLen
+		if len(b) < count {
+			count = len(b)
+		}
+		copy(b, d.data[:count])
+		if pktLen >= len(d.data) {
+			d.data = d.data[:0]
+		} else {
+			copy(d.data, d.data[pktLen:])
+			d.data = d.data[:len(d.data)-pktLen]
+		}
+		return count, nil
+	}
+
 	// make sure no data in buffer
-	d.Response(300)
+	if len(d.data) == 0 {
+		d.readResponse(300, true, false)
+	}
 
 	count := len(b)
 	if len(b) >= len(d.data) {
@@ -409,75 +615,148 @@ func (d *Device) ReadSocket(b []byte) (n int, err error) {
 	return count, nil
 }
 
+// maxResponse is the largest amount of response text (including an
+// unprocessed +IPD frame, up to 2920 bytes) that will be buffered.
+const maxResponse = 8192
+
 // Response gets the next response bytes from the ESP8266/ESP32.
 // The call will retry for up to timeout milliseconds before returning nothing.
+// Any "+IPD" socket data that arrives is stripped out and stored for ReadSocket.
 func (d *Device) Response(timeout int) ([]byte, error) {
-	// read data
-	var size int
-	var start, end int
-	pause := 100 // pause to wait for 100 ms
-	retries := timeout / pause
+	return d.readResponse(timeout, false, false)
+}
+
+// readResponse reads until OK, ERROR or FAIL, or timeout ms. stopOnData returns
+// once socket data arrives. prompt waits for the AT+CIPSEND ">" instead of OK.
+func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, error) {
+	start := time.Now()
+	limit := time.Duration(timeout) * time.Millisecond
+	end := d.pending
+	d.pending = 0
+	recheck := end > 0
 
 	for {
-		size = d.uart.Buffered()
-
-		if size > 0 {
-			end += size
-			d.uart.Read(d.response[start:end])
-
-			// if "+IPD" then read socket data
-			if strings.Contains(string(d.response[:end]), "+IPD") {
-				// handle socket data
-				return nil, d.parseIPD(end)
+		if size := d.uart.Buffered(); size > 0 || recheck {
+			recheck = false
+			if end+size > len(d.response) {
+				if end+size > maxResponse {
+					return nil, errOverflow
+				}
+				nb := make([]byte, end+size)
+				copy(nb, d.response[:end])
+				d.response = nb
+			}
+			if size > 0 {
+				n, _ := d.uart.Read(d.response[end : end+size])
+				end += n
 			}
 
-			// if "OK" then the command worked
-			if strings.Contains(string(d.response[:end]), "OK") {
-				return d.response[start:end], nil
+			// pull out any "+IPD" socket data
+			var got, partial bool
+			var err error
+			end, got, partial, err = d.parseIPD(end)
+			if err != nil {
+				return nil, err
+			}
+			if !partial && d.parseClosed(end) {
+				end -= len("CLOSED\r\n")
+				got = true
 			}
 
-			// if "Error" then the command failed
-			if strings.Contains(string(d.response[:end]), "ERROR") {
-				return d.response[start:end], errors.New("response error:" + string(d.response[start:end]))
-			}
+			// a +IPD frame is still arriving; its payload may contain
+			// anything, so don't look for a result yet.
+			if !partial {
+				if got && stopOnData {
+					// keep the rest, it can hold the start of a CLOSED line
+					d.pending = end
+					return nil, nil
+				}
 
-			// if anything else, then keep reading data in?
-			start = end
+				resp := d.response[:end]
+				tail := bytes.TrimRight(resp, " \r\n")
+
+				switch {
+				case prompt && bytes.HasSuffix(bytes.TrimRight(resp, " "), []byte(">")):
+					return resp, nil
+				case bytes.HasSuffix(tail, []byte("ERROR")), bytes.HasSuffix(tail, []byte("FAIL")):
+					return resp, withResp(errResponse, resp)
+				case !prompt && bytes.HasSuffix(tail, []byte("OK")):
+					return resp, nil
+				}
+			}
 		}
 
-		// wait longer?
-		retries--
-		if retries == 0 {
-			return nil, errors.New("response timeout error:" + string(d.response[start:end]))
+		if time.Since(start) >= limit {
+			if stopOnData {
+				d.pending = end
+			}
+			return nil, withResp(errTimeout, d.response[:end])
 		}
 
-		time.Sleep(time.Duration(pause) * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-func (d *Device) parseIPD(end int) error {
-	// find the "+IPD," to get length
-	s := strings.Index(string(d.response[:end]), "+IPD,")
+// parseIPD moves complete "+IPD,<len>:<data>" frames from d.response[:end] to
+// d.data. partial reports a frame that has not fully arrived yet.
+func (d *Device) parseIPD(end int) (newEnd int, got, partial bool, err error) {
+	buf := d.response
+	for {
+		s := bytes.Index(buf[:end], []byte("+IPD,"))
+		if s < 0 {
+			return end, got, false, nil
+		}
 
-	// find the ":"
-	e := strings.Index(string(d.response[:end]), ":")
+		// find the ":" that ends the header
+		c := bytes.IndexByte(buf[s+5:end], ':')
+		if c < 0 {
+			return end, got, true, nil
+		}
+		c += s + 5
 
-	// find the data length
-	val := string(d.response[s+5 : e])
+		v, err := strconv.Atoi(string(buf[s+5 : c]))
+		if err != nil || v < 0 {
+			return end, got, false, errMalformed
+		}
 
-	// TODO: verify count
-	v, err := strconv.Atoi(val)
-	if err != nil {
-		// not expected data here. what to do?
-		return err
+		if c+1+v > end {
+			return end, got, true, nil
+		}
+
+		// load up the socket data
+		d.data = append(d.data, buf[c+1:c+1+v]...)
+		if d.socket.protocol == netdev.IPPROTO_UDP {
+			d.dgramLens = append(d.dgramLens, v)
+		}
+
+		// remove the frame from the response
+		copy(buf[s:], buf[c+1+v:end])
+		end -= c + 1 + v - s
+		got = true
 	}
+}
 
-	// load up the socket data
-	d.data = append(d.data, d.response[e+1:e+1+v]...)
-	return nil
+// parseClosed removes a "CLOSED" line, sent when the remote end closes the
+// connection, from d.response[:end] and marks the socket closed.
+func (d *Device) parseClosed(end int) bool {
+	const msg = "CLOSED\r\n"
+	buf := d.response[:end]
+	for i := 0; ; {
+		k := bytes.Index(buf[i:], []byte(msg))
+		if k < 0 {
+			return false
+		}
+		k += i
+		if k == 0 || buf[k-1] == '\n' {
+			copy(buf[k:], buf[k+len(msg):])
+			d.socket.closed = true
+			return true
+		}
+		i = k + 1
+	}
 }
 
 // IsSocketDataAvailable returns of there is socket data available
 func (d *Device) IsSocketDataAvailable() bool {
-	return len(d.data) > 0 || d.uart.Buffered() > 0
+	return len(d.data) > 0 || len(d.dgramLens) > 0 || d.uart.Buffered() > 0
 }

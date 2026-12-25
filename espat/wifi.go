@@ -1,15 +1,11 @@
 package espat
 
-import (
-	"strconv"
-)
-
 const (
 	WifiModeClient = 1
 	WifiModeAP     = 2
 	WifiModeDual   = 3
 
-	WifiAPSecurityOpen         = 1
+	WifiAPSecurityOpen         = 0
 	WifiAPSecurityWPA_PSK      = 2
 	WifiAPSecurityWPA2_PSK     = 3
 	WifiAPSecurityWPA_WPA2_PSK = 4
@@ -23,8 +19,7 @@ func (d *Device) GetWifiMode() ([]byte, error) {
 
 // SetWifiMode sets the ESP8266/ESP32 wifi mode.
 func (d *Device) SetWifiMode(mode int) error {
-	val := strconv.Itoa(mode)
-	d.Set(WifiMode, val)
+	d.setInt(WifiMode, mode)
 	_, err := d.Response(pause)
 	return err
 }
@@ -40,8 +35,13 @@ func (d *Device) GetConnectedAP() ([]byte, error) {
 // ConnectToAP connects the ESP8266/ESP32 to an access point.
 // ws is the number of seconds to wait for connection.
 func (d *Device) ConnectToAP(ssid, pwd string, ws int) error {
-	val := "\"" + ssid + "\",\"" + pwd + "\""
-	d.Set(ConnectAP, val)
+	d.begin(ConnectAP)
+	d.putQuoted(ssid)
+	d.putByte(',')
+	d.putQuoted(pwd)
+	if err := d.end(); err != nil {
+		return err
+	}
 
 	_, err := d.Response(ws * 1000)
 	return err
@@ -63,8 +63,7 @@ func (d *Device) GetClientIP() (string, error) {
 
 // SetClientIP sets the ESP8266/ESP32 current client IP addess when connected to an Access Point.
 func (d *Device) SetClientIP(ipaddr string) error {
-	val := "\"" + ipaddr + "\""
-	d.Set(ConnectAP, val)
+	d.setQuoted(SetStationIP, ipaddr)
 	_, err := d.Response(500)
 	return err
 }
@@ -82,10 +81,17 @@ func (d *Device) GetAPConfig() (string, error) {
 // ch indicates which radiochannel to use. security should be one of the const values
 // such as WifiAPSecurityOpen etc.
 func (d *Device) SetAPConfig(ssid, pwd string, ch, security int) error {
-	chval := strconv.Itoa(ch)
-	ecnval := strconv.Itoa(security)
-	val := "\"" + ssid + "\",\"" + pwd + "\"," + chval + "," + ecnval
-	d.Set(SoftAPConfigCurrent, val)
+	d.begin(SoftAPConfigCurrent)
+	d.putQuoted(ssid)
+	d.putByte(',')
+	d.putQuoted(pwd)
+	d.putByte(',')
+	d.putInt(ch)
+	d.putByte(',')
+	d.putInt(security)
+	if err := d.end(); err != nil {
+		return err
+	}
 	_, err := d.Response(1000)
 	return err
 }
@@ -106,8 +112,7 @@ func (d *Device) GetAPIP() (string, error) {
 
 // SetAPIP sets the ESP8266/ESP32 current IP addess when configured as an Access Point.
 func (d *Device) SetAPIP(ipaddr string) error {
-	val := "\"" + ipaddr + "\""
-	d.Set(SetSoftAPIPCurrent, val)
+	d.setQuoted(SetSoftAPIPCurrent, ipaddr)
 	_, err := d.Response(500)
 	return err
 }
@@ -125,10 +130,17 @@ func (d *Device) GetAPConfigFlash() (string, error) {
 // ch indicates which radiochannel to use. security should be one of the const values
 // such as WifiAPSecurityOpen etc.
 func (d *Device) SetAPConfigFlash(ssid, pwd string, ch, security int) error {
-	chval := strconv.Itoa(ch)
-	ecnval := strconv.Itoa(security)
-	val := "\"" + ssid + "\",\"" + pwd + "\"," + chval + "," + ecnval
-	d.Set(SoftAPConfigFlash, val)
+	d.begin(SoftAPConfigFlash)
+	d.putQuoted(ssid)
+	d.putByte(',')
+	d.putQuoted(pwd)
+	d.putByte(',')
+	d.putInt(ch)
+	d.putByte(',')
+	d.putInt(security)
+	if err := d.end(); err != nil {
+		return err
+	}
 	_, err := d.Response(1000)
 	return err
 }
@@ -144,8 +156,16 @@ func (d *Device) GetAPIPFlash() (string, error) {
 // SetAPIPFlash sets the ESP8266/ESP32 current IP addess when configured as an Access Point.
 // The IP will be saved to flash storage, and will be used after a reset.
 func (d *Device) SetAPIPFlash(ipaddr string) error {
-	val := "\"" + ipaddr + "\""
-	d.Set(SetSoftAPIPFlash, val)
+	d.setQuoted(SetSoftAPIPFlash, ipaddr)
 	_, err := d.Response(500)
 	return err
+}
+
+// setQuoted sends AT<cmd>="<s>" with s written as is.
+func (d *Device) setQuoted(cmd, s string) error {
+	d.begin(cmd)
+	d.putByte('"')
+	d.put(s)
+	d.putByte('"')
+	return d.end()
 }
