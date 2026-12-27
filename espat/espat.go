@@ -21,15 +21,14 @@
 package espat // import "tinygo.org/x/drivers/espat"
 
 import (
-	"bytes"
 	"io"
 	"machine"
 	"net"
 	"net/netip"
-	"strconv"
 	"sync"
 	"time"
 
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/netdev"
 	"tinygo.org/x/drivers/netlink"
 )
@@ -198,15 +197,25 @@ func (d *Device) Addr() (netip.Addr, error) {
 
 // field returns the text after prefix up to the end of its line, without quotes.
 func field(resp []byte, prefix string) ([]byte, bool) {
-	i := bytes.Index(resp, []byte(prefix))
+	i := ascii.Index(resp, prefix)
 	if i < 0 {
 		return nil, false
 	}
 	s := resp[i+len(prefix):]
-	if k := bytes.IndexAny(s, "\r\n"); k >= 0 {
+	if k := indexLineEnd(s); k >= 0 {
 		s = s[:k]
 	}
-	return bytes.Trim(s, `"`), true
+	return ascii.TrimByte(s, '"'), true
+}
+
+// indexLineEnd returns the index of the first CR or LF in b, or -1.
+func indexLineEnd(b []byte) int {
+	for i, c := range b {
+		if c == '\r' || c == '\n' {
+			return i
+		}
+	}
+	return -1
 }
 
 func (d *Device) Socket(domain int, stype int, protocol int) (int, error) {
@@ -500,7 +509,7 @@ func (d *Device) putByte(c byte) {
 
 func (d *Device) putInt(v int) {
 	var tmp [20]byte
-	for _, c := range strconv.AppendInt(tmp[:0], int64(v), 10) {
+	for _, c := range ascii.AppendInt(tmp[:0], v) {
 		d.putByte(c)
 	}
 }
@@ -673,14 +682,15 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 				}
 
 				resp := d.response[:end]
-				tail := bytes.TrimRight(resp, " \r\n")
+				// Only suffixes are checked, so trimming the left side is harmless.
+				tail := ascii.TrimSpace(resp)
 
 				switch {
-				case prompt && bytes.HasSuffix(bytes.TrimRight(resp, " "), []byte(">")):
+				case prompt && ascii.HasSuffix(ascii.TrimByte(resp, ' '), ">"):
 					return resp, nil
-				case bytes.HasSuffix(tail, []byte("ERROR")), bytes.HasSuffix(tail, []byte("FAIL")):
+				case ascii.HasSuffix(tail, "ERROR"), ascii.HasSuffix(tail, "FAIL"):
 					return resp, withResp(errResponse, resp)
-				case !prompt && bytes.HasSuffix(tail, []byte("OK")):
+				case !prompt && ascii.HasSuffix(tail, "OK"):
 					return resp, nil
 				}
 			}
@@ -702,20 +712,20 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 func (d *Device) parseIPD(end int) (newEnd int, got, partial bool, err error) {
 	buf := d.response
 	for {
-		s := bytes.Index(buf[:end], []byte("+IPD,"))
+		s := ascii.Index(buf[:end], "+IPD,")
 		if s < 0 {
 			return end, got, false, nil
 		}
 
 		// find the ":" that ends the header
-		c := bytes.IndexByte(buf[s+5:end], ':')
+		c := ascii.IndexByte(buf[s+5:end], ':')
 		if c < 0 {
 			return end, got, true, nil
 		}
 		c += s + 5
 
-		v, err := strconv.Atoi(string(buf[s+5 : c]))
-		if err != nil || v < 0 {
+		v, ok := ascii.ParseInt(buf[s+5 : c])
+		if !ok || v < 0 {
 			return end, got, false, errMalformed
 		}
 
@@ -742,7 +752,7 @@ func (d *Device) parseClosed(end int) bool {
 	const msg = "CLOSED\r\n"
 	buf := d.response[:end]
 	for i := 0; ; {
-		k := bytes.Index(buf[i:], []byte(msg))
+		k := ascii.Index(buf[i:], msg)
 		if k < 0 {
 			return false
 		}
