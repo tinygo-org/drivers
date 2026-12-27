@@ -4,6 +4,7 @@ package espat
 
 import (
 	"bytes"
+	"net/netip"
 	"testing"
 
 	"tinygo.org/x/drivers/netdev"
@@ -58,5 +59,32 @@ func TestTCPStreamConcatenation(t *testing.T) {
 	r, err := d.ReadSocket(buf[:])
 	if err != nil || r != 7 || !bytes.Equal(buf[:r], []byte("ABCD123")) {
 		t.Fatalf("tcp read: r=%d data=%q err=%v", r, buf[:r], err)
+	}
+}
+
+func TestConnectHost(t *testing.T) {
+	d := NewDevice(&Config{})
+	none := netip.Addr{}
+	ip := netip.MustParseAddr("10.0.0.2")
+	for _, tc := range []struct {
+		proto    int
+		host     string
+		ip       netip.Addr
+		wantHost string
+		wantErr  error
+	}{
+		// tls.Dial passes a host name and no address.
+		{netdev.IPPROTO_TLS, "tinygo.org", none, "tinygo.org", nil},
+		{netdev.IPPROTO_TLS, "", ip, "", nil},
+		{netdev.IPPROTO_TLS, "", none, "", netdev.ErrFamilyNotSupported},
+		{netdev.IPPROTO_TCP, "tinygo.org", ip, "", nil},
+		{netdev.IPPROTO_TCP, "tinygo.org", none, "", netdev.ErrFamilyNotSupported},
+		{netdev.IPPROTO_UDP, "", netip.MustParseAddr("::1"), "", netdev.ErrFamilyNotSupported},
+	} {
+		d.socket.protocol = tc.proto
+		host, err := d.connectHost(tc.host, tc.ip)
+		if host != tc.wantHost || err != tc.wantErr {
+			t.Errorf("proto %d host %q ip %v: got %q, %v want %q, %v", tc.proto, tc.host, tc.ip, host, err, tc.wantHost, tc.wantErr)
+		}
 	}
 }

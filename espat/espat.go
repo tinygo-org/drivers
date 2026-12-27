@@ -250,8 +250,9 @@ func (d *Device) Bind(sockfd int, ip netip.AddrPort) error {
 }
 
 func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
-	if !ip.Addr().Is4() {
-		return netdev.ErrFamilyNotSupported
+	host, err := d.connectHost(host, ip.Addr())
+	if err != nil {
+		return err
 	}
 
 	d.mu.Lock()
@@ -287,8 +288,20 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	if err := d.end(); err != nil {
 		return err
 	}
-	_, err := d.Response(timeout)
+	_, err = d.Response(timeout)
 	return err
+}
+
+// connectHost returns the host name for AT+CIPSTART. TLS connects by host name
+// when there is one, TCP and UDP need an IPv4 address.
+func (d *Device) connectHost(host string, ip netip.Addr) (string, error) {
+	if d.socket.protocol != netdev.IPPROTO_TLS {
+		host = ""
+	}
+	if host == "" && !ip.Is4() {
+		return "", netdev.ErrFamilyNotSupported
+	}
+	return host, nil
 }
 
 // startConnect writes AT+CIPSTART="proto","host" with ip as the host if host is empty.
