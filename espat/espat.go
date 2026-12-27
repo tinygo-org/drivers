@@ -399,7 +399,7 @@ func (d *Device) Recv(sockfd int, buf []byte, flags int, deadline time.Time) (in
 		}
 		if n == 0 {
 			d.mu.Unlock()
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(uartPollInterval)
 			d.mu.Lock()
 			continue
 		}
@@ -624,6 +624,10 @@ func (d *Device) ReadSocket(b []byte) (n int, err error) {
 	return count, nil
 }
 
+// uartPollInterval keeps reads within the 11 ms that 128 bytes at 115200
+// baud take to fill the machine UART buffer.
+const uartPollInterval = time.Millisecond
+
 // maxResponse is the largest amount of response text (including an
 // unprocessed +IPD frame, up to 2920 bytes) that will be buffered.
 const maxResponse = 8192
@@ -703,7 +707,7 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 			return nil, withResp(errTimeout, d.response[:end])
 		}
 
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(uartPollInterval)
 	}
 }
 
