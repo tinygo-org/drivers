@@ -13,7 +13,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"machine"
 	"math/bits"
@@ -252,7 +251,7 @@ func (w *wifinina) reason() string {
 	case 202:
 		return "auth failed"
 	}
-	return fmt.Sprintf("%d", reason)
+	return ascii.Itoa(int(reason))
 }
 
 func (w *wifinina) connectToAP() error {
@@ -267,7 +266,7 @@ func (w *wifinina) connectToAP() error {
 	}
 
 	if debugging(debugBasic) {
-		fmt.Printf("Connecting to Wifi SSID '%s'...", w.params.Ssid)
+		print("Connecting to Wifi SSID '", w.params.Ssid, "'...")
 	}
 
 	start := time.Now()
@@ -281,7 +280,7 @@ func (w *wifinina) connectToAP() error {
 		switch status {
 		case statusConnected:
 			if debugging(debugBasic) {
-				fmt.Printf("CONNECTED\r\n")
+				println("CONNECTED")
 			}
 			if w.notifyCb != nil {
 				w.notifyCb(netlink.EventNetUp)
@@ -289,7 +288,8 @@ func (w *wifinina) connectToAP() error {
 			return nil
 		case statusConnectFailed:
 			if debugging(debugBasic) {
-				fmt.Printf("FAILED (%s)\r\n", w.reason())
+				print("FAILED (", w.reason(), ")")
+				println()
 			}
 			return netlink.ErrConnectFailed
 		}
@@ -300,7 +300,7 @@ func (w *wifinina) connectToAP() error {
 	}
 
 	if debugging(debugBasic) {
-		fmt.Printf("FAILED (timed out)\r\n")
+		println("FAILED (timed out)")
 	}
 
 	return netlink.ErrConnectTimeout
@@ -317,7 +317,7 @@ func (w *wifinina) startAP() error {
 	}
 
 	if debugging(debugBasic) {
-		fmt.Printf("Starting Wifi AP as SSID '%s'...", w.params.Ssid)
+		print("Starting Wifi AP as SSID '", w.params.Ssid, "'...")
 	}
 
 	start := time.Now()
@@ -336,7 +336,7 @@ func (w *wifinina) startAP() error {
 		switch status {
 		case statusAPListening:
 			if debugging(debugBasic) {
-				fmt.Printf("LISTENING\r\n")
+				println("LISTENING")
 			}
 			if w.notifyCb != nil {
 				w.notifyCb(netlink.EventNetUp)
@@ -344,7 +344,8 @@ func (w *wifinina) startAP() error {
 			return nil
 		case statusAPFailed:
 			if debugging(debugBasic) {
-				fmt.Printf("FAILED (%s)\r\n", w.reason())
+				print("FAILED (", w.reason(), ")")
+				println()
 			}
 			return netlink.ErrConnectFailed
 		}
@@ -355,7 +356,7 @@ func (w *wifinina) startAP() error {
 	}
 
 	if debugging(debugBasic) {
-		fmt.Printf("FAILED (timed out)\r\n")
+		println("FAILED (timed out)")
 	}
 
 	return netlink.ErrConnectTimeout
@@ -370,9 +371,10 @@ func (w *wifinina) showDriver() {
 		return
 	}
 	if debugging(debugBasic) {
-		fmt.Printf("\r\n")
-		fmt.Printf("%s\r\n\r\n", driverName)
-		fmt.Printf("Driver version           : %s\r\n", drivers.Version)
+		println()
+		println(driverName)
+		println()
+		println("Driver version           :", drivers.Version)
 	}
 	w.driverShown = true
 }
@@ -422,10 +424,10 @@ func (w *wifinina) showDevice() {
 		return
 	}
 	if debugging(debugBasic) {
-		fmt.Printf("ESP32 firmware version   : %s\r\n", w.getFwVersion())
+		println("ESP32 firmware version   :", w.getFwVersion())
 		mac := w.getMACAddr()
-		fmt.Printf("MAC address              : %s\r\n", mac.String())
-		fmt.Printf("\r\n")
+		println("MAC address              :", mac.String())
+		println()
 	}
 	w.deviceShown = true
 }
@@ -433,11 +435,11 @@ func (w *wifinina) showDevice() {
 func (w *wifinina) showIP() {
 	if debugging(debugBasic) {
 		ip, subnet, gateway := w.getIP()
-		fmt.Printf("\r\n")
-		fmt.Printf("DHCP-assigned IP         : %s\r\n", ip)
-		fmt.Printf("DHCP-assigned subnet     : %s\r\n", subnet)
-		fmt.Printf("DHCP-assigned gateway    : %s\r\n", gateway)
-		fmt.Printf("\r\n")
+		println()
+		println("DHCP-assigned IP         :", ip.String())
+		println("DHCP-assigned subnet     :", subnet.String())
+		println("DHCP-assigned gateway    :", gateway.String())
+		println()
 	}
 }
 
@@ -460,14 +462,14 @@ func (w *wifinina) watchdog() {
 			w.mu.Lock()
 			if w.fault != nil {
 				if debugging(debugBasic) {
-					fmt.Printf("Watchdog: FAULT: %s\r\n", w.fault)
+					println("Watchdog: FAULT:", w.fault.Error())
 				}
 				w.netDisconnect()
 				w.netConnect(true)
 				w.fault = nil
 			} else if w.networkDown() {
 				if debugging(debugBasic) {
-					fmt.Printf("Watchdog: Wifi NOT CONNECTED, trying again...\r\n")
+					println("Watchdog: Wifi NOT CONNECTED, trying again...")
 				}
 				if w.notifyCb != nil {
 					w.notifyCb(netlink.EventNetDown)
@@ -563,7 +565,10 @@ func (w *wifinina) NetDisconnect() {
 	w.netConnected = false
 
 	if debugging(debugBasic) {
-		fmt.Printf("\r\nDisconnected from Wifi SSID '%s'\r\n\r\n", w.params.Ssid)
+		println()
+		print("Disconnected from Wifi SSID '", w.params.Ssid, "'")
+		println()
+		println()
 	}
 
 	if w.notifyCb != nil {
@@ -578,7 +583,7 @@ func (w *wifinina) NetNotify(cb func(netlink.Event)) {
 func (w *wifinina) GetHostByName(name string) (netip.Addr, error) {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[GetHostByName] name: %s\r\n", name)
+		println("[GetHostByName] name:", name)
 	}
 
 	// If it's already in dotted-decimal notation, return a copy
@@ -606,7 +611,7 @@ func (w *wifinina) GetHostByName(name string) (netip.Addr, error) {
 func (w *wifinina) GetHardwareAddr() (net.HardwareAddr, error) {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[GetHardwareAddr]\r\n")
+		println("[GetHardwareAddr]")
 	}
 
 	w.mu.Lock()
@@ -620,7 +625,7 @@ func (w *wifinina) GetHardwareAddr() (net.HardwareAddr, error) {
 func (w *wifinina) FirmwareVersion() (string, error) {
 
 	if debugging(debugNetdev) {
-		print("[FirmwareVersion]\r\n")
+		println("[FirmwareVersion]")
 	}
 
 	w.mu.Lock()
@@ -641,7 +646,7 @@ func (w *wifinina) FirmwareVersion() (string, error) {
 func (w *wifinina) Addr() (netip.Addr, error) {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[GetIPAddr]\r\n")
+		println("[GetIPAddr]")
 	}
 
 	w.mu.Lock()
@@ -672,8 +677,8 @@ func (w *wifinina) newSockfd() int {
 func (w *wifinina) Socket(domain int, stype int, protocol int) (int, error) {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Socket] domain: %d, type: %d, protocol: %d\r\n",
-			domain, stype, protocol)
+		print("[Socket] domain: ", domain, ", type: ", stype, ", protocol: ", protocol)
+		println()
 	}
 
 	switch domain {
@@ -704,7 +709,7 @@ func (w *wifinina) Socket(domain int, stype int, protocol int) (int, error) {
 	}
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Socket] <-- sockfd %d\r\n", sockfd)
+		println("[Socket] <-- sockfd", sockfd)
 	}
 
 	return sockfd, nil
@@ -713,7 +718,8 @@ func (w *wifinina) Socket(domain int, stype int, protocol int) (int, error) {
 func (w *wifinina) Bind(sockfd int, ip netip.AddrPort) error {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Bind] sockfd: %d, addr: %s:%d\r\n", sockfd, ip.Addr(), ip.Port())
+		print("[Bind] sockfd: ", sockfd, ", addr: ", ip.Addr().String(), ":", ip.Port())
+		println()
 	}
 
 	w.mu.Lock()
@@ -751,9 +757,11 @@ func (w *wifinina) Connect(sockfd int, host string, ip netip.AddrPort) error {
 
 	if debugging(debugNetdev) {
 		if host == "" {
-			fmt.Printf("[Connect] sockfd: %d, addr: %s\r\n", sockfd, ip)
+			print("[Connect] sockfd: ", sockfd, ", addr: ", ip.String())
+			println()
 		} else {
-			fmt.Printf("[Connect] sockfd: %d, host: %s:%d\r\n", sockfd, host, ip.Port())
+			print("[Connect] sockfd: ", sockfd, ", host: ", host, ":", ip.Port())
+			println()
 		}
 	}
 
@@ -784,7 +792,7 @@ func (w *wifinina) Connect(sockfd int, host string, ip netip.AddrPort) error {
 
 	case netdev.IPPROTO_UDP:
 		if socket.sock == noSocketAvail {
-			return fmt.Errorf("Must Bind before Connecting")
+			return errors.New("Must Bind before Connecting")
 		}
 		// See start in sendUDP()
 		socket.raddr = ip
@@ -798,16 +806,16 @@ func (w *wifinina) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	}
 
 	if host == "" {
-		return fmt.Errorf("Connect to %s failed", ip)
+		return errors.New("Connect to " + ip.String() + " failed")
 	} else {
-		return fmt.Errorf("Connect to %s:%d failed", host, ip.Port())
+		return errors.New("Connect to " + host + ":" + ascii.Itoa(int(ip.Port())) + " failed")
 	}
 }
 
 func (w *wifinina) Listen(sockfd int, backlog int) error {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Listen] sockfd: %d\r\n", sockfd)
+		println("[Listen] sockfd:", sockfd)
 	}
 
 	w.mu.Lock()
@@ -836,7 +844,7 @@ func (w *wifinina) Listen(sockfd int, backlog int) error {
 func (w *wifinina) Accept(sockfd int) (int, netip.AddrPort, error) {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Accept] sockfd: %d\r\n", sockfd)
+		println("[Accept] sockfd:", sockfd)
 	}
 
 	w.mu.Lock()
@@ -956,13 +964,13 @@ func (w *wifinina) sendUDP(sock sock, raddr netip.AddrPort, buf []byte, deadline
 	// Queue it
 	ok := w.insertDataBuf(sock, buf)
 	if !ok {
-		return -1, fmt.Errorf("Insert UDP data failed, len(buf)=%d", len(buf))
+		return -1, errors.New("Insert UDP data failed, len(buf)=" + ascii.Itoa(len(buf)))
 	}
 
 	// Send it
 	ok = w.sendUDPData(sock)
 	if !ok {
-		return -1, fmt.Errorf("Send UDP data failed, len(buf)=%d", len(buf))
+		return -1, errors.New("Send UDP data failed, len(buf)=" + ascii.Itoa(len(buf)))
 	}
 
 	return len(buf), nil
@@ -995,8 +1003,8 @@ func (w *wifinina) Send(sockfd int, buf []byte, flags int,
 	deadline time.Time) (int, error) {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Send] sockfd: %d, len(buf): %d, flags: %d\r\n",
-			sockfd, len(buf), flags)
+		print("[Send] sockfd: ", sockfd, ", len(buf): ", len(buf), ", flags: ", flags)
+		println()
 	}
 
 	w.mu.Lock()
@@ -1023,8 +1031,8 @@ func (w *wifinina) Recv(sockfd int, buf []byte, flags int,
 	deadline time.Time) (int, error) {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Recv] sockfd: %d, len(buf): %d, flags: %d\r\n",
-			sockfd, len(buf), flags)
+		print("[Recv] sockfd: ", sockfd, ", len(buf): ", len(buf), ", flags: ", flags)
+		println()
 	}
 
 	w.mu.Lock()
@@ -1057,8 +1065,8 @@ func (w *wifinina) Recv(sockfd int, buf []byte, flags int,
 		n := int(w.getDataBuf(socket.sock, buf[:max]))
 		if n > 0 {
 			if debugging(debugNetdev) {
-				fmt.Printf("[<--Recv] sockfd: %d, n: %d\r\n",
-					sockfd, n)
+				print("[<--Recv] sockfd: ", sockfd, ", n: ", n)
+				println()
 			}
 			return n, nil
 		}
@@ -1068,8 +1076,8 @@ func (w *wifinina) Recv(sockfd int, buf []byte, flags int,
 			// Get any last bytes
 			n = int(w.getDataBuf(socket.sock, buf[:max]))
 			if debugging(debugNetdev) {
-				fmt.Printf("[<--Recv] sockfd: %d, n: %d, EOF\r\n",
-					sockfd, n)
+				print("[<--Recv] sockfd: ", sockfd, ", n: ", n, ", EOF")
+				println()
 			}
 			if n > 0 {
 				return n, io.EOF
@@ -1092,7 +1100,7 @@ func (w *wifinina) Recv(sockfd int, buf []byte, flags int,
 func (w *wifinina) Close(sockfd int) error {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[Close] sockfd: %d\r\n", sockfd)
+		println("[Close] sockfd:", sockfd)
 	}
 
 	w.mu.Lock()
@@ -1115,7 +1123,7 @@ func (w *wifinina) Close(sockfd int) error {
 func (w *wifinina) SetSockOpt(sockfd int, level int, opt int, value interface{}) error {
 
 	if debugging(debugNetdev) {
-		fmt.Printf("[SetSockOpt] sockfd: %d\r\n", sockfd)
+		println("[SetSockOpt] sockfd:", sockfd)
 	}
 
 	return netdev.ErrNotSupported
@@ -1123,8 +1131,9 @@ func (w *wifinina) SetSockOpt(sockfd int, level int, opt int, value interface{})
 
 func (w *wifinina) startClient(sock sock, hostname string, addr uint32, port uint16, mode uint8) {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdStartClientTCP] sock: %d, hostname: \"%s\", addr: % 02X, port: %d, mode: %d\r\n",
-			sock, hostname, addr, port, mode)
+		print("    [cmdStartClientTCP] sock: ", sock, ", hostname: \"", hostname,
+			"\", addr:  ", string(ascii.AppendHex(nil, addr, true)), ", port: ", port, ", mode: ", mode)
+		println()
 	}
 
 	w.waitForChipReady()
@@ -1152,22 +1161,22 @@ func (w *wifinina) startClient(sock sock, hostname string, addr uint32, port uin
 
 func (w *wifinina) getSocket() sock {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetSocket]\r\n")
+		println("    [cmdGetSocket]")
 	}
 	return sock(w.getUint8(w.req0(cmdGetSocket)))
 }
 
 func (w *wifinina) getClientState(sock sock) uint8 {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetClientStateTCP] sock: %d\r\n", sock)
+		println("    [cmdGetClientStateTCP] sock:", sock)
 	}
 	return w.getUint8(w.reqUint8(cmdGetClientStateTCP, uint8(sock)))
 }
 
 func (w *wifinina) sendData(sock sock, buf []byte) uint16 {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdSendDataTCP] sock: %d, len(buf): %d\r\n",
-			sock, len(buf))
+		print("    [cmdSendDataTCP] sock: ", sock, ", len(buf): ", len(buf))
+		println()
 	}
 
 	w.waitForChipReady()
@@ -1184,7 +1193,7 @@ func (w *wifinina) sendData(sock sock, buf []byte) uint16 {
 
 func (w *wifinina) checkDataSent(sock sock) bool {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdDataSentTCP] sock: %d\r\n", sock)
+		println("    [cmdDataSentTCP] sock:", sock)
 	}
 	sent := w.getUint8(w.reqUint8(cmdDataSentTCP, uint8(sock)))
 	return sent > 0
@@ -1192,8 +1201,8 @@ func (w *wifinina) checkDataSent(sock sock) bool {
 
 func (w *wifinina) getDataBuf(sock sock, buf []byte) uint16 {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetDatabufTCP] sock: %d, len(buf): %d\r\n",
-			sock, len(buf))
+		print("    [cmdGetDatabufTCP] sock: ", sock, ", len(buf): ", len(buf))
+		println()
 	}
 
 	w.waitForChipReady()
@@ -1212,8 +1221,8 @@ func (w *wifinina) getDataBuf(sock sock, buf []byte) uint16 {
 
 	if n > 0 {
 		if debugging(debugCmd) {
-			fmt.Printf("    [<--cmdGetDatabufTCP] sock: %d, got n: %d\r\n",
-				sock, n)
+			print("    [<--cmdGetDatabufTCP] sock: ", sock, ", got n: ", n)
+			println()
 		}
 	}
 
@@ -1222,15 +1231,15 @@ func (w *wifinina) getDataBuf(sock sock, buf []byte) uint16 {
 
 func (w *wifinina) stopClient(sock sock) {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdStopClientTCP] sock: %d\r\n", sock)
+		println("    [cmdStopClientTCP] sock:", sock)
 	}
 	w.getUint8(w.reqUint8(cmdStopClientTCP, uint8(sock)))
 }
 
 func (w *wifinina) startServer(sock sock, port uint16, mode uint8) {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdStartServerTCP] sock: %d, port: %d, mode: %d\r\n",
-			sock, port, mode)
+		print("    [cmdStartServerTCP] sock: ", sock, ", port: ", port, ", mode: ", mode)
+		println()
 	}
 
 	w.waitForChipReady()
@@ -1248,7 +1257,7 @@ func (w *wifinina) startServer(sock sock, port uint16, mode uint8) {
 func (w *wifinina) accept(s sock) sock {
 
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdAvailDataTCP] sock: %d\r\n", s)
+		println("    [cmdAvailDataTCP] sock:", s)
 	}
 
 	w.waitForChipReady()
@@ -1263,8 +1272,8 @@ func (w *wifinina) accept(s sock) sock {
 
 	if newsock != noSocketAvail {
 		if debugging(debugCmd) {
-			fmt.Printf("    [cmdAvailDataTCP-->] sock: %d, got sock: %d\r\n",
-				s, newsock)
+			print("    [cmdAvailDataTCP-->] sock: ", s, ", got sock: ", newsock)
+			println()
 		}
 	}
 
@@ -1274,13 +1283,13 @@ func (w *wifinina) accept(s sock) sock {
 func (w *wifinina) getRemoteData(s sock) netip.AddrPort {
 
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetRemoteData] sock: %d\r\n", s)
+		println("    [cmdGetRemoteData] sock:", s)
 	}
 
 	sl := make([]string, 2)
 	l := w.reqRspStr1(cmdGetRemoteData, uint8(s), sl)
 	if l != 2 {
-		w.faultf("getRemoteData wanted l=2, got l=%d", l)
+		w.setFaultInt("getRemoteData wanted l=2, got l=", int(l))
 		return netip.AddrPort{}
 	}
 	ip, _ := netip.AddrFromSlice([]byte(sl[0])[:4])
@@ -1292,8 +1301,8 @@ func (w *wifinina) getRemoteData(s sock) netip.AddrPort {
 func (w *wifinina) insertDataBuf(sock sock, buf []byte) bool {
 
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdInsertDataBuf] sock: %d, len(buf): %d\r\n",
-			sock, len(buf))
+		print("    [cmdInsertDataBuf] sock: ", sock, ", len(buf): ", len(buf))
+		println()
 	}
 
 	w.waitForChipReady()
@@ -1312,7 +1321,7 @@ func (w *wifinina) insertDataBuf(sock sock, buf []byte) bool {
 func (w *wifinina) sendUDPData(sock sock) bool {
 
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdSendDataUDP] sock: %d\r\n", sock)
+		println("    [cmdSendDataUDP] sock:", sock)
 	}
 
 	w.waitForChipReady()
@@ -1328,14 +1337,14 @@ func (w *wifinina) sendUDPData(sock sock) bool {
 
 func (w *wifinina) disconnect() {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdDisconnect]\r\n")
+		println("    [cmdDisconnect]")
 	}
 	w.req1(cmdDisconnect)
 }
 
 func (w *wifinina) getFwVersion() string {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetFwVersion]\r\n")
+		println("    [cmdGetFwVersion]")
 	}
 	// The firmware includes the trailing NUL, see getFwVersion in
 	// https://github.com/arduino/nina-fw/blob/master/main/CommandHandler.cpp
@@ -1344,7 +1353,7 @@ func (w *wifinina) getFwVersion() string {
 
 func (w *wifinina) getConnectionStatus() connectionStatus {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetConnStatus]\r\n")
+		println("    [cmdGetConnStatus]")
 	}
 	status := w.getUint8(w.req0(cmdGetConnStatus))
 	return connectionStatus(status)
@@ -1369,26 +1378,54 @@ func (w *wifinina) getCurrentSSID() string {
 
 func (w *wifinina) getMACAddr() net.HardwareAddr {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetMACAddr]\r\n")
+		println("    [cmdGetMACAddr]")
 	}
 	return w.getMACAddress(w.req1(cmdGetMACAddr))
 }
 
-func (w *wifinina) faultf(f string, args ...any) {
-	// Only record the first fault
+// setFault records only the first fault
+func (w *wifinina) setFault(msg string) {
 	if w.fault == nil {
-		w.fault = fmt.Errorf(f, args...)
+		w.fault = errors.New(msg)
 	}
+}
+
+func (w *wifinina) setFaultInt(msg string, v int) {
+	if w.fault == nil {
+		w.fault = errors.New(msg + ascii.Itoa(v))
+	}
+}
+
+func (w *wifinina) setFaultHex(msg string, v uint8) {
+	if w.fault == nil {
+		w.fault = errors.New(msg + hexByte(v))
+	}
+}
+
+func (w *wifinina) setFaultCmd(cmd, read uint8) {
+	if w.fault == nil {
+		w.fault = errors.New("expected cmd " + hexByte(cmd) + ", read " + hexByte(read))
+	}
+}
+
+// hexByte returns b as two uppercase hex digits
+func hexByte(b uint8) string {
+	var buf [2]byte
+	s := buf[:0]
+	if b < 0x10 {
+		s = append(s, '0')
+	}
+	return string(ascii.AppendHex(s, b, true))
 }
 
 func (w *wifinina) getIP() (ip, subnet, gateway netip.Addr) {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetIPAddr]\r\n")
+		println("    [cmdGetIPAddr]")
 	}
 	sl := make([]string, 3)
 	l := w.reqRspStr1(cmdGetIPAddr, dummyData, sl)
 	if l != 3 {
-		w.faultf("getIP wanted l=3, got l=%d", l)
+		w.setFaultInt("getIP wanted l=3, got l=", int(l))
 		return
 	}
 	ip, _ = netip.AddrFromSlice([]byte(sl[0])[:4])
@@ -1399,7 +1436,7 @@ func (w *wifinina) getIP() (ip, subnet, gateway netip.Addr) {
 
 func (w *wifinina) getHostByName(name string) string {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdGetHostByName]\r\n")
+		println("    [cmdGetHostByName]")
 	}
 	ok := w.getUint8(w.reqStr(cmdReqHostByName, name))
 	if ok != 1 {
@@ -1472,8 +1509,8 @@ func (w *wifinina) setNetwork(ssid string) {
 func (w *wifinina) setPassphrase(ssid string, passphrase string) {
 
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdSetPassphrase] ssid: %s, passphrase: ******\r\n",
-			ssid)
+		print("    [cmdSetPassphrase] ssid: ", ssid, ", passphrase: ******")
+		println()
 	}
 
 	// Dont' show passphrase in debug output
@@ -1543,14 +1580,16 @@ func (w *wifinina) startScanNetworks() uint8 {
 
 func (w *wifinina) PinMode(pin uint8, mode uint8) {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdSetPinMode] pin: %d, mode: %d\r\n", pin, mode)
+		print("    [cmdSetPinMode] pin: ", pin, ", mode: ", mode)
+		println()
 	}
 	w.req2Uint8(cmdSetPinMode, pin, mode)
 }
 
 func (w *wifinina) DigitalWrite(pin uint8, value uint8) {
 	if debugging(debugCmd) {
-		fmt.Printf("    [cmdSetDigitialWrite] pin: %d, value: %d\r\n", pin, value)
+		print("    [cmdSetDigitialWrite] pin: ", pin, ", value: ", value)
+		println()
 	}
 	w.req2Uint8(cmdSetDigitalWrite, pin, value)
 }
@@ -1567,7 +1606,7 @@ func (w *wifinina) getUint8(l uint8) uint8 {
 	if l == 1 {
 		return w.buf[0]
 	}
-	w.faultf("expected length 1, was actually %d", l)
+	w.setFaultInt("expected length 1, was actually ", int(l))
 	return 0
 }
 
@@ -1575,7 +1614,7 @@ func (w *wifinina) getUint16(l uint8) uint16 {
 	if l == 2 {
 		return binary.BigEndian.Uint16(w.buf[0:2])
 	}
-	w.faultf("expected length 2, was actually %d", l)
+	w.setFaultInt("expected length 2, was actually ", int(l))
 	return 0
 }
 
@@ -1583,7 +1622,7 @@ func (w *wifinina) getUint32(l uint8) uint32 {
 	if l == 4 {
 		return binary.BigEndian.Uint32(w.buf[0:4])
 	}
-	w.faultf("expected length 4, was actually %d", l)
+	w.setFaultInt("expected length 4, was actually ", int(l))
 	return 0
 }
 
@@ -1604,14 +1643,14 @@ func (w *wifinina) getMACAddress(l uint8) net.HardwareAddr {
 		}
 		return mac
 	}
-	w.faultf("expected length 6, was actually %d", l)
+	w.setFaultInt("expected length 6, was actually ", int(l))
 	return net.HardwareAddr{}
 }
 
 func (w *wifinina) transfer(b byte) byte {
 	v, err := w.spi.Transfer(b)
 	if err != nil {
-		w.faultf("SPI.Transfer")
+		w.setFault("SPI.Transfer")
 		return 0
 	}
 	return v
@@ -1736,8 +1775,7 @@ func (w *wifinina) waitRspCmd1(cmd uint8) uint8 {
 
 func (w *wifinina) sendCmd(cmd uint8, numParam uint8) (l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        sendCmd: %02X %02X %02X",
-			cmdStart, cmd & ^(uint8(flagReply)), numParam)
+		print("        sendCmd: ", hexByte(cmdStart), " ", hexByte(cmd & ^(uint8(flagReply))), " ", hexByte(numParam))
 	}
 
 	l = 3
@@ -1748,12 +1786,13 @@ func (w *wifinina) sendCmd(cmd uint8, numParam uint8) (l int) {
 		w.transfer(cmdEnd)
 		l += 1
 		if debugging(debugDetail) {
-			fmt.Printf(" %02X", cmdEnd)
+			print(" ", hexByte(cmdEnd))
 		}
 	}
 
 	if debugging(debugDetail) {
-		fmt.Printf(" (%d)\r\n", l)
+		print(" (", l, ")")
+		println()
 	}
 	return
 }
@@ -1762,39 +1801,41 @@ func (w *wifinina) sendParamLen16(p uint16) (l int) {
 	w.transfer(uint8(p >> 8))
 	w.transfer(uint8(p & 0xFF))
 	if debugging(debugDetail) {
-		fmt.Printf("        %02X %02X", uint8(p>>8), uint8(p&0xFF))
+		print("        ", hexByte(uint8(p>>8)), " ", hexByte(uint8(p&0xFF)))
 	}
 	return 2
 }
 
 func (w *wifinina) sendParamBuf(p []byte, isLastParam bool) (l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        sendParamBuf:")
+		print("        sendParamBuf:")
 	}
 	l += w.sendParamLen16(uint16(len(p)))
 	for _, b := range p {
 		if debugging(debugDetail) {
-			fmt.Printf(" %02X", b)
+			print(" ", hexByte(b))
 		}
 		w.transfer(b)
 		l += 1
 	}
 	if isLastParam {
 		if debugging(debugDetail) {
-			fmt.Printf(" %02X", cmdEnd)
+			print(" ", hexByte(cmdEnd))
 		}
 		w.transfer(cmdEnd)
 		l += 1
 	}
 	if debugging(debugDetail) {
-		fmt.Printf(" (%d) \r\n", l)
+		print(" (", l, ") ")
+		println()
 	}
 	return
 }
 
 func (w *wifinina) sendParamStr(p string, isLastParam bool) (l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        sendParamStr: p: %s, lastParam: %t\r\n", p, isLastParam)
+		print("        sendParamStr: p: ", p, ", lastParam: ", isLastParam)
+		println()
 	}
 	l = len(p)
 	w.transfer(uint8(l))
@@ -1810,7 +1851,8 @@ func (w *wifinina) sendParamStr(p string, isLastParam bool) (l int) {
 
 func (w *wifinina) sendParam8(p uint8, isLastParam bool) (l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        sendParam8: p: %d, lastParam: %t\r\n", p, isLastParam)
+		print("        sendParam8: p: ", p, ", lastParam: ", isLastParam)
+		println()
 	}
 	l = 2
 	w.transfer(1)
@@ -1824,7 +1866,8 @@ func (w *wifinina) sendParam8(p uint8, isLastParam bool) (l int) {
 
 func (w *wifinina) sendParam16(p uint16, isLastParam bool) (l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        sendParam16: p: %d, lastParam: %t\r\n", p, isLastParam)
+		print("        sendParam16: p: ", p, ", lastParam: ", isLastParam)
+		println()
 	}
 	l = 3
 	w.transfer(2)
@@ -1839,7 +1882,8 @@ func (w *wifinina) sendParam16(p uint16, isLastParam bool) (l int) {
 
 func (w *wifinina) sendParam32(p uint32, isLastParam bool) (l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        sendParam32: p: %d, lastParam: %t\r\n", p, isLastParam)
+		print("        sendParam32: p: ", p, ", lastParam: ", isLastParam)
+		println()
 	}
 	l = 5
 	w.transfer(4)
@@ -1856,13 +1900,13 @@ func (w *wifinina) sendParam32(p uint32, isLastParam bool) (l int) {
 
 func (w *wifinina) waitForChipReady() {
 	if debugging(debugDetail) {
-		fmt.Printf("        waitForChipReady\r\n")
+		println("        waitForChipReady")
 	}
 
 	for i := 0; w.ack.Get(); i++ {
 		time.Sleep(1 * time.Millisecond)
 		if i == 10000 {
-			w.faultf("hung in waitForChipReady")
+			w.setFault("hung in waitForChipReady")
 			return
 		}
 	}
@@ -1870,7 +1914,7 @@ func (w *wifinina) waitForChipReady() {
 
 func (w *wifinina) spiChipSelect() {
 	if debugging(debugDetail) {
-		fmt.Printf("        spiChipSelect\r\n")
+		println("        spiChipSelect")
 	}
 	w.cs.Low()
 	start := time.Now()
@@ -1880,12 +1924,12 @@ func (w *wifinina) spiChipSelect() {
 		}
 		time.Sleep(100 * time.Microsecond)
 	}
-	w.faultf("hung in spiChipSelect")
+	w.setFault("hung in spiChipSelect")
 }
 
 func (w *wifinina) spiChipDeselect() {
 	if debugging(debugDetail) {
-		fmt.Printf("        spiChipDeselect\r\n")
+		println("        spiChipDeselect")
 	}
 	w.cs.High()
 }
@@ -1893,7 +1937,7 @@ func (w *wifinina) spiChipDeselect() {
 func (w *wifinina) waitSpiChar(desired byte) {
 
 	if debugging(debugDetail) {
-		fmt.Printf("        waitSpiChar: desired: %02X\r\n", desired)
+		println("        waitSpiChar: desired:", hexByte(desired))
 	}
 
 	var read byte
@@ -1902,7 +1946,7 @@ func (w *wifinina) waitSpiChar(desired byte) {
 		w.readParam(&read)
 		switch read {
 		case cmdErr:
-			w.faultf("cmdErr received, waiting for %d", desired)
+			w.setFaultInt("cmdErr received, waiting for ", int(desired))
 			return
 		case desired:
 			return
@@ -1910,13 +1954,14 @@ func (w *wifinina) waitSpiChar(desired byte) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	w.faultf("timeout waiting for SPI char %02X\r\n", desired)
+	w.setFaultHex("timeout waiting for SPI char ", desired)
 }
 
 func (w *wifinina) waitRspCmd(cmd uint8, np uint8) (l uint8) {
 
 	if debugging(debugDetail) {
-		fmt.Printf("        waitRspCmd: cmd: %02X, np: %d\r\n", cmd, np)
+		print("        waitRspCmd: cmd: ", hexByte(cmd), ", np: ", np)
+		println()
 	}
 
 	var data byte
@@ -1924,7 +1969,7 @@ func (w *wifinina) waitRspCmd(cmd uint8, np uint8) (l uint8) {
 	w.waitSpiChar(cmdStart)
 
 	if !w.readAndCheckByte(cmd|flagReply, &data) {
-		w.faultf("expected cmd %02X, read %02X", cmd, data)
+		w.setFaultCmd(cmd, data)
 		return
 	}
 
@@ -1934,7 +1979,7 @@ func (w *wifinina) waitRspCmd(cmd uint8, np uint8) (l uint8) {
 			w.readParam(&w.buf[i])
 		}
 		if !w.readAndCheckByte(cmdEnd, &data) {
-			w.faultf("expected cmdEnd, read %02X", data)
+			w.setFaultHex("expected cmdEnd, read ", data)
 		}
 	}
 
@@ -1944,7 +1989,8 @@ func (w *wifinina) waitRspCmd(cmd uint8, np uint8) (l uint8) {
 func (w *wifinina) waitRspBuf16(cmd uint8, buf []byte) (l uint16) {
 
 	if debugging(debugDetail) {
-		fmt.Printf("        waitRspBuf16: cmd: %02X, len(buf): %d\r\n", cmd, len(buf))
+		print("        waitRspBuf16: cmd: ", hexByte(cmd), ", len(buf): ", len(buf))
+		println()
 	}
 
 	var data byte
@@ -1952,7 +1998,7 @@ func (w *wifinina) waitRspBuf16(cmd uint8, buf []byte) (l uint16) {
 	w.waitSpiChar(cmdStart)
 
 	if !w.readAndCheckByte(cmd|flagReply, &data) {
-		w.faultf("expected cmd %02X, read %02X", cmd, data)
+		w.setFaultCmd(cmd, data)
 		return
 	}
 
@@ -1962,7 +2008,7 @@ func (w *wifinina) waitRspBuf16(cmd uint8, buf []byte) (l uint16) {
 			w.readParam(&buf[i])
 		}
 		if !w.readAndCheckByte(cmdEnd, &data) {
-			w.faultf("expected cmdEnd, read %02X", data)
+			w.setFaultHex("expected cmdEnd, read ", data)
 		}
 	}
 
@@ -1972,7 +2018,8 @@ func (w *wifinina) waitRspBuf16(cmd uint8, buf []byte) (l uint16) {
 func (w *wifinina) waitRspStr(cmd uint8, sl []string) (numRead uint8) {
 
 	if debugging(debugDetail) {
-		fmt.Printf("        waitRspStr: cmd: %02X, len(sl): %d\r\n", cmd, len(sl))
+		print("        waitRspStr: cmd: ", hexByte(cmd), ", len(sl): ", len(sl))
+		println()
 	}
 
 	var data byte
@@ -1980,13 +2027,13 @@ func (w *wifinina) waitRspStr(cmd uint8, sl []string) (numRead uint8) {
 	w.waitSpiChar(cmdStart)
 
 	if !w.readAndCheckByte(cmd|flagReply, &data) {
-		w.faultf("expected cmd %02X, read %02X", cmd, data)
+		w.setFaultCmd(cmd, data)
 		return
 	}
 
 	numRead = w.transfer(dummyData)
 	if numRead == 0 {
-		w.faultf("waitRspStr numRead == 0")
+		w.setFault("waitRspStr numRead == 0")
 		return
 	}
 
@@ -1999,20 +2046,27 @@ func (w *wifinina) waitRspStr(cmd uint8, sl []string) (numRead uint8) {
 		if j < maxNumRead {
 			sl[j] = string(w.buf[0:l])
 			if debugging(debugDetail) {
-				fmt.Printf("            str: %d (%d) - %08X\r\n", j, l, []byte(sl[j]))
+				print("            str: ", j, " (", l, ") - ")
+				for i := len(sl[j]); i < 4; i++ {
+					print("00")
+				}
+				for _, b := range []byte(sl[j]) {
+					print(hexByte(b))
+				}
+				println()
 			}
 		}
 	}
 
 	for j := numRead; j < maxNumRead; j++ {
 		if debugging(debugDetail) {
-			fmt.Printf("            str: ", j, "\"\"\r")
+			println("            str:", j, "\"\"")
 		}
 		sl[j] = ""
 	}
 
 	if !w.readAndCheckByte(cmdEnd, &data) {
-		w.faultf("expected cmdEnd, read %02X", data)
+		w.setFaultHex("expected cmdEnd, read ", data)
 		return
 	}
 
@@ -2042,11 +2096,11 @@ func (w *wifinina) readParam(b *byte) {
 
 func (w *wifinina) addPadding(l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        addPadding: l: %d\r\n", l)
+		println("        addPadding: l:", l)
 	}
 	for i := (4 - (l % 4)) & 3; i > 0; i-- {
 		if debugging(debugDetail) {
-			fmt.Printf("            padding\r\n")
+			println("            padding")
 		}
 		w.transfer(dummyData)
 	}
@@ -2054,12 +2108,12 @@ func (w *wifinina) addPadding(l int) {
 
 func (w *wifinina) padTo4(l int) {
 	if debugging(debugDetail) {
-		fmt.Printf("        padTo4: l: %d\r\n", l)
+		println("        padTo4: l:", l)
 	}
 
 	for l%4 != 0 {
 		if debugging(debugDetail) {
-			fmt.Printf("            padding\r\n")
+			println("            padding")
 		}
 		w.transfer(dummyData)
 		l++
