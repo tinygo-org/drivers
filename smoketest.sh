@@ -197,6 +197,10 @@ tinygo build -size short -o ./build/test.hex -tags=noslog -target=matrixportal-m
 tinygo build -size short -o ./build/test.hex -tags=noslog -target=arduino-nano33 -stack-size 4kb ./examples/net/webserver-httphi/
 tinygo build -size short -o ./build/test.hex -target=arduino-mkrwifi1010 -stack-size 8kb ./examples/net/tlsclient/
 tinygo build -size short -o ./build/test.hex -target=nano-rp2040 -stack-size 8kb ./examples/net/mqttclient/natiu/
+# nina-fw updater (wifinina)
+tinygo build -size short -o ./build/test.hex -target=nano-rp2040 ./examples/wifinina/passthrough/
+tinygo build -size short -o ./build/test.hex -target=arduino-mkrwifi1010 ./examples/wifinina/passthrough/
+tinygo build -size short -o ./build/test.hex -target=matrixportal-m4 ./examples/wifinina/passthrough/
 # network examples (rtl8720dn)
 tinygo build -size short -o ./build/test.hex -target=wioterminal -stack-size 8kb ./examples/net/webclient/
 tinygo build -size short -o ./build/test.hex -target=wioterminal -stack-size 8kb ./examples/net/webserver/

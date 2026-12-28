@@ -16,6 +16,62 @@ In order to use this driver, you must have the [nina-fw firmware](https://github
 
 The following instructions are only for those who want or need to update the firmware on your board.
 
+### What works
+
+These releases were tested with this driver and the TinyGo [bluetooth](https://github.com/tinygo-org/bluetooth) package.
+
+| nina-fw | Tested on | Access point | TCP and UDP | Bluetooth | MAC address |
+|---|---|---|---|---|---|
+| Arduino 1.4.8 | Nano RP2040 Connect | yes | yes | yes | yes |
+| Arduino 2.0.0 | Nano RP2040 Connect | yes | yes | yes | yes |
+| Arduino 3.0.2 | Nano RP2040 Connect | needs a fix (1) | yes | no (2) | reversed |
+| Adafruit 1.7.7 | PyPortal | yes | yes (3) | yes | yes |
+| Adafruit 3.4.0 | PyPortal | returns an error (4) | yes | yes | reversed |
+
+1. Most SSID and passphrase lengths fail without the fix for [this issue](https://github.com/tinygo-org/drivers/issues/989).
+2. This release removed the Bluetooth mode that TinyGo uses. See [this issue](https://github.com/tinygo-org/bluetooth/issues/440).
+3. The driver does not notice when the other side closes a TCP connection.
+4. The access point starts, but the firmware does not report it, so `NetConnect` returns an error.
+
+Bluetooth was tested with scanning and advertising. Joining a WiFi network and TLS were not part of these tests.
+
+The driver prints the firmware version on the serial console when it connects.
+
+### Update using TinyGo
+
+The `ninafw` command downloads the nina-fw firmware from Arduino or Adafruit, depending on the board, and writes it to the ESP32. You need Go and TinyGo.
+
+1. Connect the board to your computer with USB.
+2. Run the command from the root of this repository, with the target of your board. It takes about 90 seconds.
+
+   ```shell
+   go run ./cmd/ninafw -target nano-rp2040
+   ```
+
+3. Flash your own program again. The update replaces it with the [passthrough](../examples/wifinina/passthrough/) program, which relays the firmware to the ESP32.
+
+If the update fails, run it again.
+
+| Target | Firmware | Default release |
+|---|---|---|
+| `arduino-mkrwifi1010`, `arduino-nano33`, `nano-rp2040` | Arduino | 2.0.0 |
+| `matrixportal-m4`, `metro-m4-airlift`, `pybadge`, `pyportal` | Adafruit | latest |
+
+The update was tested on the Nano RP2040 Connect and the PyPortal. The PyBadge needs an AirLift FeatherWing.
+
+```shell
+# use a specific release, or latest
+go run ./cmd/ninafw -target pyportal -version 1.7.7
+
+# only download the firmware to the build directory
+go run ./cmd/ninafw -target pyportal -download
+
+# write a file that you already have
+go run ./cmd/ninafw -target pyportal -file firmware.bin
+```
+
+If TinyGo cannot find the USB drive of an Adafruit board, its bootloader may be too old. A PyPortal with a bootloader from 2019 had this problem on Linux. You can get a new one from the [releases page](https://github.com/adafruit/uf2-samdx1/releases).
+
 ### Update Arduino Boards with Arduino IDE
 
 Probably, the easiest way to update nina-fw on Arduino boards is to use their IDE.
