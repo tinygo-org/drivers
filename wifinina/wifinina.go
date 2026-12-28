@@ -45,6 +45,7 @@ const (
 	defaultAPChannel = 1
 
 	statusNoShield       connectionStatus = 255
+	statusStopped        connectionStatus = 254
 	statusIdle           connectionStatus = 0
 	statusNoSSIDAvail    connectionStatus = 1
 	statusScanCompleted  connectionStatus = 2
@@ -218,6 +219,7 @@ type wifinina struct {
 	driverShown  bool
 	deviceShown  bool
 	spiSetup     bool
+	apStarted    bool
 
 	killWatchdog chan bool
 	fault        error
@@ -397,6 +399,8 @@ func (w *wifinina) setupSPI() {
 }
 
 func (w *wifinina) start() {
+
+	w.apStarted = false
 
 	pinUseDevice(w)
 
@@ -1358,6 +1362,11 @@ func (w *wifinina) getConnectionStatus() connectionStatus {
 		println("    [cmdGetConnStatus]")
 	}
 	status := w.getUint8(w.req0(cmdGetConnStatus))
+	// Adafruit nina-fw 3 only reports the station status.
+	// See https://github.com/tinygo-org/drivers/issues/992
+	if w.apStarted && connectionStatus(status) == statusStopped {
+		return statusAPListening
+	}
 	return connectionStatus(status)
 }
 
@@ -1433,6 +1442,13 @@ func (w *wifinina) getIP() (ip, subnet, gateway netip.Addr) {
 	ip, _ = netip.AddrFromSlice([]byte(sl[0])[:4])
 	subnet, _ = netip.AddrFromSlice([]byte(sl[1])[:4])
 	gateway, _ = netip.AddrFromSlice([]byte(sl[2])[:4])
+	if w.apStarted && ip.IsUnspecified() {
+		// Default ESP32 access point address, see esp_netif_defaults.c in
+		// https://github.com/espressif/esp-idf/tree/v5.5/components/esp_netif
+		ip = netip.AddrFrom4([4]byte{192, 168, 4, 1})
+		subnet = netip.AddrFrom4([4]byte{255, 255, 255, 0})
+		gateway = ip
+	}
 	return
 }
 
@@ -1544,7 +1560,7 @@ func (w *wifinina) setNetworkForAP(ssid string) {
 	w.sendParam8(defaultAPChannel, true)
 	w.padTo4(7 + len(ssid))
 	w.spiChipDeselect()
-	w.waitRspCmd1(cmdSetAPNet)
+	w.apStarted = w.waitRspCmd1(cmdSetAPNet) == 1 && w.buf[0] == 1
 }
 
 func (w *wifinina) setPassphraseForAP(ssid string, passphrase string) {
@@ -1556,7 +1572,7 @@ func (w *wifinina) setPassphraseForAP(ssid string, passphrase string) {
 	w.sendParam8(defaultAPChannel, true)
 	w.padTo4(8 + len(ssid) + len(passphrase))
 	w.spiChipDeselect()
-	w.waitRspCmd1(cmdSetAPPassphrase)
+	w.apStarted = w.waitRspCmd1(cmdSetAPPassphrase) == 1 && w.buf[0] == 1
 }
 
 func (w *wifinina) setDNS(which uint8, dns1 uint32, dns2 uint32) {
