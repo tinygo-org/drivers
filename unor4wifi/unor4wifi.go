@@ -17,12 +17,11 @@ import (
 	"machine"
 	"net"
 	"net/netip"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/netdev"
 	"tinygo.org/x/drivers/netlink"
 )
@@ -165,18 +164,24 @@ func New(cfg *Config) *device {
 // as special. See uno-r4-wifi-usb-bridge/UNOR4USBBridge/parser.cpp,
 // ATParser::parse, state Argument.
 func escapeArg(s string) string {
-	if !strings.ContainsAny(s, `\",`) {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c == '\\' || c == '"' || c == ',' {
+			n++
+		}
+	}
+	if n == 0 {
 		return s
 	}
-	var sb strings.Builder
+	b := make([]byte, 0, len(s)+n)
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c == '\\' || c == '"' || c == ',' {
-			sb.WriteByte('\\')
+			b = append(b, '\\')
 		}
-		sb.WriteByte(c)
+		b = append(b, c)
 	}
-	return sb.String()
+	return string(b)
 }
 
 // checkArg rejects control characters. The bridge parser ends a command at
@@ -241,7 +246,7 @@ func (d *device) readAddr(cmd string) netip.Addr {
 	if err != nil {
 		return netip.Addr{}
 	}
-	addr, _ := netip.ParseAddr(strings.TrimSpace(res))
+	addr, _ := netip.ParseAddr(ascii.TrimSpace(res))
 	return addr
 }
 
@@ -260,7 +265,7 @@ func (d *device) connectSTA() error {
 		timeout = netlink.DefaultConnectTimeout
 	}
 
-	if _, err := d.modem.exec("AT+WIFIMODE=" + strconv.Itoa(modeSTA)); err != nil {
+	if _, err := d.modem.exec("AT+WIFIMODE=" + ascii.Itoa(modeSTA)); err != nil {
 		return err
 	}
 	if p.Hostname != "" {
@@ -283,13 +288,13 @@ func (d *device) connectSTA() error {
 		switch d.status() {
 		case wlConnected:
 			// The bridge reports WL_CONNECTED before DHCP completes.
-			d.ip = d.readAddr("AT+IPSTA=" + strconv.Itoa(ipAddr))
+			d.ip = d.readAddr("AT+IPSTA=" + ascii.Itoa(ipAddr))
 			if !d.ip.IsValid() || d.ip.IsUnspecified() {
 				break
 			}
-			d.gateway = d.readAddr("AT+IPSTA=" + strconv.Itoa(gatewayAddr))
-			d.netmask = d.readAddr("AT+IPSTA=" + strconv.Itoa(netmaskAddr))
-			d.dns = d.readAddr("AT+IPSTA=" + strconv.Itoa(dns1Addr))
+			d.gateway = d.readAddr("AT+IPSTA=" + ascii.Itoa(gatewayAddr))
+			d.netmask = d.readAddr("AT+IPSTA=" + ascii.Itoa(netmaskAddr))
+			d.dns = d.readAddr("AT+IPSTA=" + ascii.Itoa(dns1Addr))
 			d.readMAC("AT+MACSTA?")
 			return nil
 		case wlIdleStatus:
@@ -309,7 +314,7 @@ func (d *device) connectSTA() error {
 
 func (d *device) connectAP() error {
 	p := d.params
-	if _, err := d.modem.exec("AT+WIFIMODE=" + strconv.Itoa(modeAP)); err != nil {
+	if _, err := d.modem.exec("AT+WIFIMODE=" + ascii.Itoa(modeAP)); err != nil {
 		return err
 	}
 	// Channel 1 is the WiFiS3 default.
@@ -528,7 +533,7 @@ func (d *device) GetHostByName(name string) (netip.Addr, error) {
 	if err != nil {
 		return netip.Addr{}, netdev.ErrHostUnknown
 	}
-	ip, err := netip.ParseAddr(strings.TrimSpace(res))
+	ip, err := netip.ParseAddr(ascii.TrimSpace(res))
 	if err != nil {
 		return netip.Addr{}, netdev.ErrHostUnknown
 	}
@@ -688,7 +693,7 @@ func (d *device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 
 	// WiFiS3 uses +CLIENTCONNECT only with a timeout, else +CLIENTCONNECTNAME.
 	// This driver always passes a timeout, which the firmware accepts for names too.
-	prefix := cmds.connect + strconv.Itoa(s.modemSock) + "," + escapeArg(host) + ","
+	prefix := cmds.connect + ascii.Itoa(s.modemSock) + "," + escapeArg(host) + ","
 	wait := connectTimeout + d.modem.timeout
 	if s.protocol == netdev.IPPROTO_TLS {
 		wait += tlsHandshakeTimeout
@@ -717,7 +722,7 @@ func (d *device) Listen(sockfd int, backlog int) error {
 	if d.serversBegun >= maxServers {
 		return netdev.ErrNoMoreSockets
 	}
-	n, err := d.modem.execInt("AT+BEGINSERVER=" + strconv.Itoa(int(s.laddr.Port())))
+	n, err := d.modem.execInt("AT+BEGINSERVER=" + ascii.Itoa(int(s.laddr.Port())))
 	if err != nil {
 		return err
 	}
@@ -736,7 +741,7 @@ func (d *device) remoteAddr(sock int) netip.AddrPort {
 	if err != nil {
 		return netip.AddrPort{}
 	}
-	ip, _ := netip.ParseAddr(strings.TrimSpace(ipStr))
+	ip, _ := netip.ParseAddr(ascii.TrimSpace(ipStr))
 	return netip.AddrPortFrom(ip, uint16(port))
 }
 

@@ -1,12 +1,12 @@
 package unor4wifi
 
 import (
-	"bytes"
 	"errors"
 	"machine"
 	"runtime"
-	"strconv"
 	"time"
+
+	"tinygo.org/x/drivers/internal/ascii"
 )
 
 var (
@@ -95,13 +95,13 @@ func (m *modem) waitResult(deadline time.Time) ([]byte, error) {
 		}
 		switch {
 		case string(line) == tokenOK:
-			return bytes.TrimSpace(res), nil
+			return ascii.TrimSpace(res), nil
 		case string(line) == tokenError:
 			return nil, errModemError
 		case first && len(line) > 0 && line[0] == '+':
-			isSetCARoot := bytes.HasPrefix(line, []byte("+SETCAROOT:"))
-			if i := bytes.IndexAny(line, ":="); i >= 0 {
-				line = bytes.TrimLeft(line[i+1:], " ")
+			isSetCARoot := ascii.HasPrefix(line, "+SETCAROOT:")
+			if i := indexColonOrEqual(line); i >= 0 {
+				line = trimLeftSpaces(line[i+1:])
 			} else {
 				line = nil
 			}
@@ -130,7 +130,7 @@ func (m *modem) cmd(prefix string, args ...int) []byte {
 		if i > 0 {
 			b = append(b, ',')
 		}
-		b = strconv.AppendInt(b, int64(a), 10)
+		b = ascii.AppendInt(b, a)
 	}
 	return b
 }
@@ -165,34 +165,29 @@ func (m *modem) execInt(prefix string, args ...int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n, ok := parseInt(res)
+	n, ok := ascii.ParseInt(res)
 	if !ok {
 		return 0, errModemParse
 	}
 	return n, nil
 }
 
-// parseInt parses a decimal int. Unlike strconv.Atoi it takes a byte slice.
-func parseInt(b []byte) (int, bool) {
-	neg := len(b) > 0 && b[0] == '-'
-	if neg {
+// indexColonOrEqual returns the index of the first ':' or '=' in b, or -1.
+func indexColonOrEqual(b []byte) int {
+	for i, c := range b {
+		if c == ':' || c == '=' {
+			return i
+		}
+	}
+	return -1
+}
+
+// trimLeftSpaces returns b without leading ' ' bytes.
+func trimLeftSpaces(b []byte) []byte {
+	for len(b) > 0 && b[0] == ' ' {
 		b = b[1:]
 	}
-	// Nine digits cannot overflow a 32-bit int.
-	if len(b) == 0 || len(b) > 9 {
-		return 0, false
-	}
-	n := 0
-	for _, c := range b {
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		n = n*10 + int(c-'0')
-	}
-	if neg {
-		n = -n
-	}
-	return n, true
+	return b
 }
 
 // execSend sends cmd followed by raw payload bytes and waits for OK.
