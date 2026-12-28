@@ -42,6 +42,8 @@ var (
 const (
 	maxNetworks = 10
 
+	defaultAPChannel = 1
+
 	statusNoShield       connectionStatus = 255
 	statusIdle           connectionStatus = 0
 	statusNoSSIDAvail    connectionStatus = 1
@@ -1535,11 +1537,26 @@ func (w *wifinina) setKey(ssid string, index uint8, key string) {
 }
 
 func (w *wifinina) setNetworkForAP(ssid string) {
-	w.reqStr(cmdSetAPNet, ssid)
+	w.waitForChipReady()
+	w.spiChipSelect()
+	w.sendCmd(cmdSetAPNet, 2)
+	w.sendParamStr(ssid, false)
+	w.sendParam8(defaultAPChannel, true)
+	w.padTo4(7 + len(ssid))
+	w.spiChipDeselect()
+	w.waitRspCmd1(cmdSetAPNet)
 }
 
 func (w *wifinina) setPassphraseForAP(ssid string, passphrase string) {
-	w.reqStr2(cmdSetAPPassphrase, ssid, passphrase)
+	w.waitForChipReady()
+	w.spiChipSelect()
+	w.sendCmd(cmdSetAPPassphrase, 3)
+	w.sendParamStr(ssid, false)
+	w.sendParamStr(passphrase, false)
+	w.sendParam8(defaultAPChannel, true)
+	w.padTo4(8 + len(ssid) + len(passphrase))
+	w.spiChipDeselect()
+	w.waitRspCmd1(cmdSetAPPassphrase)
 }
 
 func (w *wifinina) setDNS(which uint8, dns1 uint32, dns2 uint32) {
