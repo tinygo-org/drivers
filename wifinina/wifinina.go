@@ -12,6 +12,7 @@ package wifinina // import "tinygo.org/x/drivers/wifinina"
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"machine"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/netdev"
 	"tinygo.org/x/drivers/netlink"
 )
@@ -34,6 +36,8 @@ var _debug debug = debugBasic
 
 var (
 	driverName = "Tinygo ESP32 Wifi network device driver (WiFiNINA)"
+
+	ErrNotConnected = errors.New("wifinina: not connected")
 )
 
 const (
@@ -609,6 +613,29 @@ func (w *wifinina) GetHardwareAddr() (net.HardwareAddr, error) {
 	defer w.mu.Unlock()
 
 	return w.getMACAddr(), nil
+}
+
+// FirmwareVersion returns the version of the nina-fw firmware on the ESP32.
+// It returns ErrNotConnected if NetConnect has not succeeded.
+func (w *wifinina) FirmwareVersion() (string, error) {
+
+	if debugging(debugNetdev) {
+		print("[FirmwareVersion]\r\n")
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if !w.netConnected {
+		return "", ErrNotConnected
+	}
+
+	version := w.getFwVersion()
+	if w.fault != nil {
+		return "", w.fault
+	}
+
+	return version, nil
 }
 
 func (w *wifinina) Addr() (netip.Addr, error) {
@@ -1310,7 +1337,9 @@ func (w *wifinina) getFwVersion() string {
 	if debugging(debugCmd) {
 		fmt.Printf("    [cmdGetFwVersion]\r\n")
 	}
-	return w.getString(w.req0(cmdGetFwVersion))
+	// The firmware includes the trailing NUL, see getFwVersion in
+	// https://github.com/arduino/nina-fw/blob/master/main/CommandHandler.cpp
+	return ascii.TrimByte(w.getString(w.req0(cmdGetFwVersion)), 0)
 }
 
 func (w *wifinina) getConnectionStatus() connectionStatus {
