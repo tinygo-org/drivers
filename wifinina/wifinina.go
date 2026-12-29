@@ -1391,7 +1391,15 @@ func (w *wifinina) getMACAddr() net.HardwareAddr {
 	if debugging(debugCmd) {
 		println("    [cmdGetMACAddr]")
 	}
-	return w.getMACAddress(w.req1(cmdGetMACAddr))
+	major, _, _ := ascii.Cut(w.getFwVersion(), '.')
+	version, _ := ascii.ParseUint(major)
+	l := w.req1(cmdGetMACAddr)
+	if version >= 3 && l == 6 {
+		// nina-fw 3 does not reverse the bytes, see macAddress in
+		// https://github.com/arduino/nina-fw/blob/3.0.2/arduino/libraries/WiFi/src/WiFi.cpp
+		return w.buf[0:6]
+	}
+	return w.getMACAddress(l)
 }
 
 // setFault records only the first fault
