@@ -24,9 +24,9 @@ These releases were tested with this driver and the TinyGo [bluetooth](https://g
 |---|---|---|---|---|---|
 | Arduino 1.4.8 | Nano RP2040 Connect | yes | yes | yes | yes |
 | Arduino 2.0.0 | Nano RP2040 Connect | yes | yes | yes | yes |
-| Arduino 3.0.2 | Nano RP2040 Connect | yes | yes | no (1) | reversed |
+| Arduino 3.0.2 | Nano RP2040 Connect | yes | yes | no (1) | yes |
 | Adafruit 1.7.7 | PyPortal | yes | yes (2) | yes | yes |
-| Adafruit 3.4.0 | PyPortal | yes | yes | yes | reversed |
+| Adafruit 3.4.0 | PyPortal | yes | yes | yes | yes |
 
 1. This release removed the Bluetooth mode that TinyGo uses. See [this issue](https://github.com/tinygo-org/bluetooth/issues/440).
 2. The driver does not notice when the other side closes a TCP connection.
