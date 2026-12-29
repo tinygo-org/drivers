@@ -699,15 +699,14 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 				}
 
 				resp := d.response[:end]
-				// Only suffixes are checked, so trimming the left side is harmless.
-				tail := ascii.TrimSpace(resp)
+				line := lastLine(resp)
 
 				switch {
 				case prompt && ascii.HasSuffix(ascii.TrimByte(resp, ' '), ">"):
 					return resp, nil
-				case ascii.HasSuffix(tail, "ERROR"), ascii.HasSuffix(tail, "FAIL"):
+				case isResult(line, "ERROR"), isResult(line, "FAIL"):
 					return resp, withResp(errResponse, resp)
-				case !prompt && ascii.HasSuffix(tail, "OK"):
+				case !prompt && isResult(line, "OK"):
 					return resp, nil
 				}
 			}
@@ -722,6 +721,31 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 
 		time.Sleep(uartPollInterval)
 	}
+}
+
+// lastLine returns the last complete line of resp without its line ending,
+// or nil if resp does not end with a newline.
+func lastLine(resp []byte) []byte {
+	if len(resp) == 0 || resp[len(resp)-1] != '\n' {
+		return nil
+	}
+	resp = ascii.TrimSpace(resp)
+	for i := len(resp) - 1; i >= 0; i-- {
+		if resp[i] == '\n' {
+			return resp[i+1:]
+		}
+	}
+	return resp
+}
+
+// isResult reports whether line is the result word, alone or after a space
+// as in "SEND OK".
+func isResult(line []byte, word string) bool {
+	if !ascii.HasSuffix(line, word) {
+		return false
+	}
+	n := len(line) - len(word)
+	return n == 0 || line[n-1] == ' '
 }
 
 // parseIPD moves complete "+IPD,<len>:<data>" frames from d.response[:end] to

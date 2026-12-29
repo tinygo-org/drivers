@@ -88,3 +88,30 @@ func TestConnectHost(t *testing.T) {
 		}
 	}
 }
+
+func TestResultLine(t *testing.T) {
+	for _, tc := range []struct {
+		resp string
+		ok   bool
+		fail bool
+	}{
+		{"AT\r\r\n\r\nOK\r\n", true, false},
+		{"\r\nOK", false, false},
+		{"+CWSAP:\"OKOKOK", false, false},
+		{"+CWSAP:\"OKOKOK\r\n", false, false},
+		{"+CWSAP:\"OKOK\",\"\",1,0\r\n\r\nOK\r\n", true, false},
+		{"Recv 4 bytes\r\n\r\nSEND OK\r\n", true, false},
+		{"\r\nSEND FAIL\r\n", false, true},
+		{"+CWJAP:1\r\n\r\nFAIL\r\n", false, true},
+		{"\r\nERROR\r\n", false, true},
+		{"+CWSAP:\"ERROR", false, false},
+		{"+CWSAP:\"xFAIL\"\r\n", false, false},
+	} {
+		line := lastLine([]byte(tc.resp))
+		ok := isResult(line, "OK")
+		fail := isResult(line, "ERROR") || isResult(line, "FAIL")
+		if ok != tc.ok || fail != tc.fail {
+			t.Errorf("%q: got ok=%v fail=%v want ok=%v fail=%v", tc.resp, ok, fail, tc.ok, tc.fail)
+		}
+	}
+}
