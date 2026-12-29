@@ -24,14 +24,13 @@ These releases were tested with this driver and the TinyGo [bluetooth](https://g
 |---|---|---|---|---|---|
 | Arduino 1.4.8 | Nano RP2040 Connect | yes | yes | yes | yes |
 | Arduino 2.0.0 | Nano RP2040 Connect | yes | yes | yes | yes |
-| Arduino 3.0.2 | Nano RP2040 Connect | needs a fix (1) | yes | no (2) | reversed |
-| Adafruit 1.7.7 | PyPortal | yes | yes (3) | yes | yes |
-| Adafruit 3.4.0 | PyPortal | returns an error (4) | yes | yes | reversed |
+| Arduino 3.0.2 | Nano RP2040 Connect | yes | yes | no (1) | reversed |
+| Adafruit 1.7.7 | PyPortal | yes | yes (2) | yes | yes |
+| Adafruit 3.4.0 | PyPortal | returns an error (3) | yes | yes | reversed |
 
-1. Most SSID and passphrase lengths fail without the fix for [this issue](https://github.com/tinygo-org/drivers/issues/989).
-2. This release removed the Bluetooth mode that TinyGo uses. See [this issue](https://github.com/tinygo-org/bluetooth/issues/440).
-3. The driver does not notice when the other side closes a TCP connection.
-4. The access point starts, but the firmware does not report it, so `NetConnect` returns an error.
+1. This release removed the Bluetooth mode that TinyGo uses. See [this issue](https://github.com/tinygo-org/bluetooth/issues/440).
+2. The driver does not notice when the other side closes a TCP connection.
+3. The access point starts, but the firmware does not report it, so `NetConnect` returns an error.
 
 Bluetooth was tested with scanning and advertising. Joining a WiFi network and TLS were not part of these tests.
 
