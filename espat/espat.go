@@ -162,6 +162,9 @@ func (d *Device) NetNotify(cb func(netlink.Event)) {
 }
 
 func (d *Device) GetHostByName(name string) (netip.Addr, error) {
+	if ip, err := netip.ParseAddr(name); err == nil {
+		return ip, nil
+	}
 	ip, err := d.lookupDNS(name)
 	if err != nil {
 		return netip.Addr{}, err
