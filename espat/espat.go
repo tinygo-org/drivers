@@ -446,13 +446,22 @@ func (d *Device) Close(sockfd int) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	// a CLOSED line from the peer may still be waiting
+	if !d.socket.closed && d.uart.Buffered() > 0 {
+		d.readResponse(0, true, false)
+	}
 	d.socket.inUse = false
 	d.data = d.data[:0]
 	d.dgramLens = d.dgramLens[:0]
 	if d.socket.closed {
 		return nil
 	}
-	return d.DisconnectSocket()
+	err := d.DisconnectSocket()
+	if err != nil && d.socket.closed {
+		// the peer closed first, so AT+CIPCLOSE found no link
+		return nil
+	}
+	return err
 }
 
 func (d *Device) SetSockOpt(sockfd int, level int, opt int, value interface{}) error {
