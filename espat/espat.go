@@ -136,7 +136,8 @@ func (d *Device) NetConnect(params *netlink.ConnectParams) error {
 		return err
 	}
 
-	err = d.ConnectToAP(params.Ssid, params.Passphrase, 10 /* secs */)
+	// The firmware gives up after 15 s by default, see ESP-AT v4.1.1.0 User Guide 3.2.6 AT+CWJAP.
+	err = d.ConnectToAP(params.Ssid, params.Passphrase, 20 /* secs */)
 	if err != nil {
 		d.say("FAILED\r\n")
 		return err
