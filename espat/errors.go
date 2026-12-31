@@ -10,6 +10,7 @@ const (
 	errNoAddr    errCode = "espat: no IP address"
 	errNoMAC     errCode = "espat: no MAC address"
 	errDNS       errCode = "espat: DNS lookup failed"
+	errReset     errCode = "espat: device reset"
 )
 
 const (
@@ -23,6 +24,10 @@ const (
 
 	// ErrDNS is returned when a hostname lookup did not return an address.
 	ErrDNS = errDNS
+
+	// ErrReset is returned by Recv when the ESP8266/ESP32 restarted and
+	// dropped the connection.
+	ErrReset = errReset
 )
 
 func (e errCode) Error() string { return string(e) }

@@ -115,3 +115,39 @@ func TestResultLine(t *testing.T) {
 		}
 	}
 }
+
+func TestReadyMarksReset(t *testing.T) {
+	d := NewDevice(&Config{})
+	d.socket.inUse = true
+	d.socket.protocol = netdev.IPPROTO_TCP
+
+	raw := []byte("+IPD,2:hi\r\nWIFI CONNECTED\r\n\r\nready\r\nWIFI GOT IP\r\n")
+	n := copy(d.response, raw)
+	end, _, _, err := d.parseIPD(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.parseReady(end) {
+		t.Fatal("ready not found")
+	}
+	end -= len("ready\r\n")
+	if got := string(d.response[:end]); got != "\r\nWIFI CONNECTED\r\n\r\nWIFI GOT IP\r\n" {
+		t.Fatalf("left %q", got)
+	}
+	if !d.socket.closed || !d.socket.reset || !d.echoReset {
+		t.Fatal("reset state not set")
+	}
+
+	// Data that came before the restart is still readable.
+	var buf [8]byte
+	if r, err := d.ReadSocket(buf[:]); err != nil || string(buf[:r]) != "hi" {
+		t.Fatalf("r=%d err=%v", r, err)
+	}
+
+	// "ready" inside other text is not a restart.
+	d = NewDevice(&Config{})
+	n = copy(d.response, "+CWJAP:\"already\r\n")
+	if d.parseReady(n) {
+		t.Fatal("matched ready inside a line")
+	}
+}

@@ -49,6 +49,7 @@ type Config struct {
 type socket struct {
 	inUse    bool
 	closed   bool
+	reset    bool
 	protocol int
 	laddr    netip.AddrPort
 }
@@ -70,6 +71,8 @@ type Device struct {
 	werr   error
 	socket socket
 	mu     sync.Mutex
+	// the firmware restarted with echo on, turn it off before the next command
+	echoReset bool
 }
 
 func NewDevice(cfg *Config) *Device {
@@ -261,11 +264,18 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	// parse lines that arrived while idle, such as a restart's "ready",
+	// so they don't apply to the new connection
+	if d.uart.Buffered() > 0 {
+		d.readResponse(0, true, false)
+	}
+
 	// discard any data left over from a previous connection
 	d.data = d.data[:0]
 	d.dgramLens = d.dgramLens[:0]
 	d.pending = 0
 	d.socket.closed = false
+	d.socket.reset = false
 
 	timeout := 3000
 	switch d.socket.protocol {
@@ -370,6 +380,10 @@ func (d *Device) Send(sockfd int, buf []byte, flags int, deadline time.Time) (in
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	if d.socket.reset {
+		return -1, errReset
+	}
+
 	// Break large bufs into chunks so we don't overrun the hw queue
 
 	chunkSize := 1436
@@ -412,6 +426,9 @@ func (d *Device) Recv(sockfd int, buf []byte, flags int, deadline time.Time) (in
 			return -1, err
 		}
 		if n == 0 && d.socket.closed {
+			if d.socket.reset {
+				return -1, errReset
+			}
 			return 0, io.EOF
 		}
 		if n == 0 {
@@ -469,7 +486,7 @@ const pause = 300
 
 // Execute sends an AT command to the ESP8266/ESP32.
 func (d *Device) Execute(cmd string) error {
-	d.put("AT")
+	d.startCmd()
 	d.put(cmd)
 	return d.end()
 }
@@ -477,7 +494,7 @@ func (d *Device) Execute(cmd string) error {
 // Query sends an AT command to the ESP8266/ESP32 that returns the
 // current value for some configuration parameter.
 func (d *Device) Query(cmd string) (string, error) {
-	d.put("AT")
+	d.startCmd()
 	d.put(cmd)
 	d.putByte('?')
 	return "", d.end()
@@ -500,9 +517,22 @@ func (d *Device) setInt(cmd string, v int) error {
 
 // begin starts an AT<cmd>= command. Finish it with end.
 func (d *Device) begin(cmd string) {
-	d.put("AT")
+	d.startCmd()
 	d.put(cmd)
 	d.putByte('=')
+}
+
+// startCmd writes "AT", first turning echo back off if the firmware restarted.
+func (d *Device) startCmd() {
+	if d.echoReset {
+		d.echoReset = false
+		d.put("AT")
+		d.put(EchoConfigOff)
+		if d.end() == nil {
+			d.Response(100)
+		}
+	}
+	d.put("AT")
 }
 
 func (d *Device) put(s string) {
@@ -692,6 +722,10 @@ func (d *Device) readResponse(timeout int, stopOnData, prompt bool) ([]byte, err
 				end -= len("CLOSED\r\n")
 				got = true
 			}
+			if !partial && d.parseReady(end) {
+				end -= len("ready\r\n")
+				got = got || d.socket.reset
+			}
 
 			// a +IPD frame is still arriving; its payload may contain
 			// anything, so don't look for a result yet.
@@ -793,6 +827,30 @@ func (d *Device) parseIPD(end int) (newEnd int, got, partial bool, err error) {
 
 // parseClosed removes a "CLOSED" line, sent when the remote end closes the
 // connection, from d.response[:end] and marks the socket closed.
+// parseReady removes a "ready" line, which the firmware prints after it
+// restarts, and marks an open socket as lost.
+func (d *Device) parseReady(end int) bool {
+	const msg = "ready\r\n"
+	buf := d.response[:end]
+	for i := 0; ; {
+		k := ascii.Index(buf[i:], msg)
+		if k < 0 {
+			return false
+		}
+		k += i
+		if k == 0 || buf[k-1] == '\n' {
+			copy(buf[k:], buf[k+len(msg):])
+			d.echoReset = true
+			if d.socket.inUse && !d.socket.closed {
+				d.socket.closed = true
+				d.socket.reset = true
+			}
+			return true
+		}
+		i = k + 1
+	}
+}
+
 func (d *Device) parseClosed(end int) bool {
 	const msg = "CLOSED\r\n"
 	buf := d.response[:end]
