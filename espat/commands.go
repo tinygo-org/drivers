@@ -88,6 +88,9 @@ const (
 	// DNS Lookup
 	TCPDNSLookup = "+CIPDOMAIN"
 
+	// Set the SSL client Server Name Indication
+	TCPSSLSNI = "+CIPSSLCSNI"
+
 	// Send Data
 	TCPSend = "+CIPSEND"
 

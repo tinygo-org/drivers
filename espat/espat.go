@@ -279,6 +279,7 @@ func (d *Device) Connect(sockfd int, host string, ip netip.AddrPort) error {
 		d.putInt(int(d.socket.laddr.Port()))
 		d.put(",0")
 	case netdev.IPPROTO_TLS:
+		d.setSNI(host)
 		d.startConnect("SSL", host, ip.Addr())
 		d.putByte(',')
 		d.putInt(int(ip.Port()))

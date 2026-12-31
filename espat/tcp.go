@@ -38,6 +38,23 @@ func (d *Device) lookupDNS(domain string) ([]byte, error) {
 	return ip, nil
 }
 
+// setSNI sends AT+CIPSSLCSNI so the next SSL connect carries the server name.
+// ESP-AT clears it when a connection closes, so set it before each connect.
+func (d *Device) setSNI(host string) {
+	if host == "" {
+		return
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return
+	}
+	d.begin(TCPSSLSNI)
+	d.putQuoted(host)
+	if d.end() == nil {
+		// firmware without SNI support answers ERROR, connect anyway
+		d.Response(1000)
+	}
+}
+
 // ConnectTCPSocket creates a new TCP socket connection for the ESP8266/ESP32.
 // Currently only supports single connection mode.
 func (d *Device) ConnectTCPSocket(addr, port string) error {
@@ -65,6 +82,7 @@ func (d *Device) ConnectUDPSocket(addr, sendport, listenport string) error {
 // Currently only supports single connection mode.
 func (d *Device) ConnectSSLSocket(addr, port string) error {
 	d.socket.protocol = netdev.IPPROTO_TLS
+	d.setSNI(addr)
 	d.startConnect("SSL", addr, netip.Addr{})
 	d.putByte(',')
 	d.put(port)
