@@ -270,6 +270,7 @@ func (c *CSD) DeviceCapacity() (size int64) {
 }
 
 // NumberOfBlocks returns amount of readable blocks in the device given by Capacity/ReadBlockLength.
+// See [SPICard.NumberOfBlocks] for the number of 512 byte blocks used for data transfer.
 func (c *CSD) NumberOfBlocks() (numBlocks int64) {
 	rblocks := c.ReadBlockLen()
 	if rblocks == 0 {
@@ -502,6 +503,7 @@ var log10table = [...]int64{
 	10000,
 	100000,
 	1000000,
+	10000000, // TAAC time unit 7 is 10 ms. See SD Physical Layer Spec 9.10 table 5-5 page 227.
 }
 
 // RateKilobits returns the transfer rate in kilobits per second.

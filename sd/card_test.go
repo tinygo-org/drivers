@@ -3,6 +3,7 @@ package sd
 import (
 	"encoding/hex"
 	"testing"
+	"time"
 )
 
 func TestCRC16(t *testing.T) {
@@ -175,4 +176,20 @@ func putCmd(dst []byte, cmd command, arg uint32) {
 	dst[3] = byte(arg >> 8)
 	dst[4] = byte(arg)
 	dst[5] = crc7noshift(dst[:5]) | 1 // Stop bit added.
+}
+
+func TestTAACTimeUnit10ms(t *testing.T) {
+	// TAAC 1.0 x 10 ms. See SD Physical Layer Spec 9.10 table 5-5 page 227.
+	if got := TAAC(0x0f).AccessTime(); got != 10*time.Millisecond {
+		t.Errorf("AccessTime %v, want 10ms", got)
+	}
+	// TAAC 0x7f as read from a 2 GB SDSC card.
+	b := csdv1Bytes(10, 3815, 7)
+	b[1] = 0x7f
+	b[15] = crc7noshift(b[:15]) | 1
+	csd, err := DecodeCSD(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = csd.String()
 }
