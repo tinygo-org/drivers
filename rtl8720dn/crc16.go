@@ -26,8 +26,11 @@ var table = [256]uint16{
 }
 
 func computeCRC16(data []byte) uint16 {
-	crc := uint16(crcStart)
+	return updateCRC16(crcStart, data)
+}
 
+// updateCRC16 continues a CRC computation so large frames can be checked in chunks.
+func updateCRC16(crc uint16, data []byte) uint16 {
 	for _, d := range data {
 		crc = ((crc << 8) ^ table[((crc>>8)^uint16(d))&0xFF]) & 0xFFFF
 	}

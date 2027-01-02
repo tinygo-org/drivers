@@ -10,7 +10,12 @@ type UART struct {
 func (u *UART) Read(b []byte) (int, error)  { return u.Reader.Read(b) }
 func (u *UART) Write(b []byte) (int, error) { return u.Writer.Write(b) }
 func (u *UART) Configure(UARTConfig) error  { return nil }
-func (u *UART) Buffered() int               { return 0 }
+func (u *UART) Buffered() int {
+	if l, ok := u.Reader.(interface{ Len() int }); ok {
+		return l.Len()
+	}
+	return 0
+}
 
 type UARTConfig struct {
 	TX, RX   Pin
