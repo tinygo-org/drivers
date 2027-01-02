@@ -294,6 +294,47 @@ func TestSDSC1024ByteReadBlockLen(t *testing.T) {
 	checkBlocks(t, card, sim)
 }
 
+func TestNewBlockDeviceBlockSize(t *testing.T) {
+	// The CSD of a 2 GB card has READ_BL_LEN 1024, but the card transfers 512 byte blocks.
+	card := initSim(t, newSimCard(csdv1Bytes(10, 3815, 7), false))
+	csd := card.CSD()
+	for _, numBlocks := range []int64{csd.NumberOfBlocks(), card.NumberOfBlocks()} {
+		if _, err := NewBlockDevice(card, csd.ReadBlockLen(), numBlocks); err != errBlockSize {
+			t.Errorf("READ_BL_LEN 1024 as block size, %d blocks: got error %v, want %v", numBlocks, err, errBlockSize)
+		}
+	}
+
+	for _, sim := range []*simCard{
+		newSimCard(csdv1Bytes(9, 3815, 7), false),
+		newSimCard(csdv1Bytes(10, 3815, 7), false),
+		newSimCard(csdv2Bytes(0x01FFFF), true),
+	} {
+		card := initSim(t, sim)
+		bd, err := NewBlockDevice(card, card.BlockSize(), card.NumberOfBlocks())
+		if err != nil {
+			t.Fatal(err)
+		}
+		csd := card.CSD()
+		if got := bd.Size(); got != csd.DeviceCapacity() {
+			t.Errorf("Size %d, want %d", got, csd.DeviceCapacity())
+		}
+		a, b := bytes.Repeat([]byte{0xaa}, 1024), bytes.Repeat([]byte{0xbb}, 1024)
+		if _, err := bd.WriteAt(a, 1024); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bd.WriteAt(b, 2048); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, 2048)
+		if _, err := bd.ReadAt(got, 1024); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, append(a, b...)) {
+			t.Errorf("SDHC=%v second write changed the first", sim.sdhc)
+		}
+	}
+}
+
 func TestSetBlockLen(t *testing.T) {
 	sd1 := newSimCard(csdv1Bytes(10, 3815, 7), false)
 	sd1.sd1 = true

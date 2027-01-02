@@ -8,6 +8,7 @@ import (
 
 var (
 	errNegativeOffset = errors.New("sd: negative offset")
+	errBlockSize      = errors.New("sd: blockSize does not match card")
 )
 
 // Compile time guarantee of interface implementation.
@@ -31,10 +32,14 @@ type Card interface {
 
 // NewBlockDevice creates a new [BlockDevice] from a Card. blockSize must be a
 // power of 2. For an initialized [SPICard], blockSize is [SPICard.BlockSize]
-// and numBlocks is [SPICard.NumberOfBlocks].
+// and numBlocks is [SPICard.NumberOfBlocks]. It returns an error if card has a
+// BlockSize() int method that returns a different size.
 func NewBlockDevice(card Card, blockSize int, numBlocks int64) (*BlockDevice, error) {
 	if card == nil || blockSize <= 0 || numBlocks <= 0 {
 		return nil, errors.New("invalid argument(s)")
+	}
+	if c, ok := card.(interface{ BlockSize() int }); ok && c.BlockSize() != blockSize {
+		return nil, errBlockSize
 	}
 	blk, err := makeBlockIndexer(blockSize)
 	if err != nil {
